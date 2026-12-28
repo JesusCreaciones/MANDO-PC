@@ -117,7 +117,8 @@ if ES_WINDOWS:
                GetMonitorInfoW=(I, P, P), GetCursorPos=(I, P), SetCursorPos=(I, I, I),
                EnumWindows=(I, AL_ENUMERAR, P), IsWindowVisible=(I, P), IsIconic=(I, P),
                ShowWindow=(I, P, I), SetForegroundWindow=(I, P), GetWindow=(P, P, U),
-               GetWindowThreadProcessId=(U, P, P), GetWindowTextLengthW=(I, P))
+               GetWindowThreadProcessId=(U, P, P), GetWindowTextLengthW=(I, P),
+               GetWindowTextW=(I, P, ctypes.c_wchar_p, I))
     KERNEL = dll("kernel32", OpenProcess=(P, U, I, U), CloseHandle=(I, P),
                  QueryFullProcessImageNameW=(I, P, U, ctypes.c_wchar_p, P))
 
@@ -168,14 +169,43 @@ def cambiar_pantalla():
 
 # ---------- Webs y Spotify ----------
 
+NAVEGADORES = {"chrome.exe", "msedge.exe", "brave.exe", "firefox.exe", "opera.exe",
+               "applicationframehost.exe"}
+FIN_NAVEGADOR = re.compile(r"\s[-–—]\s(google chrome|brave|opera|mozilla firefox|"
+                           r"[^-–—]*microsoft\W*edge)\b.*$", re.I)
+TITULOS = {  # como se llama la ventana cuando ese servicio es la pestana que se ve
+    "netflix": r"^netflix\b|\bnetflix$", "youtube": r"\byoutube$",
+    "prime": r"\bprime video\b", "disney": r"\bdisney\+", "spotify": r"\bspotify\b",
+}
+
+
+def es_servicio(nombre, titulo, ruta):
+    programa_abierto = ruta.rsplit("\\", 1)[-1]
+    if nombre == "spotify" and programa_abierto == "spotify.exe":
+        return True  # su titulo es la cancion que suena
+    if programa_abierto not in NAVEGADORES:
+        return False
+    titulo = FIN_NAVEGADOR.sub("", titulo).strip()
+    if re.search(r"\b(google|bing)\b", titulo, re.I):  # una busqueda no es el servicio
+        return False
+    return bool(re.search(TITULOS[nombre], titulo, re.I))
+
+
 def abrir_web(nombre, busqueda=""):
-    """Abre un servicio de la lista, o busca algo en el."""
+    """Lleva a un servicio de la lista (si ya esta abierto, a su ventana) o busca algo en el."""
     portada, buscador = WEBS[nombre]
     texto = urllib.parse.quote(busqueda.strip()[:200], safe="")
     url = buscador + texto if texto else portada
     if not ES_WINDOWS:
         registro.append(url)
         return
+    abierta = next((v for v, ruta, titulo in ventanas_abiertas()
+                    if es_servicio(nombre, titulo, ruta)), None)
+    if abierta:
+        traer(abierta)
+        if not texto:
+            return
+        time.sleep(0.4)  # la busqueda se abre como pestana de la ventana que esta delante
     if nombre == "spotify":
         try:  # la aplicacion, si esta instalada
             os.startfile("spotify:search:" + texto if texto else "spotify:")
@@ -186,7 +216,8 @@ def abrir_web(nombre, busqueda=""):
         chrome = Path(os.environ.get(variable, "")) / "Google/Chrome/Application/chrome.exe"
         if chrome.is_absolute() and chrome.exists():
             # Ventana nueva, para no tapar las pestanas que ya haya abiertas
-            subprocess.Popen([str(chrome), "--new-window", "--window-position=0,0", url])
+            nueva = [] if abierta else ["--new-window", "--window-position=0,0"]
+            subprocess.Popen([str(chrome), *nueva, url])
             return
     webbrowser.open(url)
 
@@ -240,17 +271,26 @@ def elegir_juego(ventanas, actual, carpetas):
     return ids[(ids.index(actual) + 1) % len(ids)] if actual in ids else ids[0]
 
 
-def volver_al_juego():
-    if not ES_WINDOWS:
-        return {"aviso": "No hay ningún juego abierto"}
+def ventanas_abiertas():
+    """[(id, ruta del programa, titulo)], de la mas reciente a la mas antigua."""
     ventanas = []
 
     def mirar(ventana, _):
-        if USER.IsWindowVisible(ventana) and not USER.GetWindow(ventana, 4) \
-                and USER.GetWindowTextLengthW(ventana):
-            ventanas.append((ventana, ruta_de(ventana)))
+        if USER.IsWindowVisible(ventana) and not USER.GetWindow(ventana, 4):
+            largo = USER.GetWindowTextLengthW(ventana)
+            if largo:
+                titulo = ctypes.create_unicode_buffer(largo + 1)
+                USER.GetWindowTextW(ventana, titulo, largo + 1)
+                ventanas.append((ventana, ruta_de(ventana), titulo.value))
         return 1
     USER.EnumWindows(AL_ENUMERAR(mirar), None)
+    return ventanas
+
+
+def volver_al_juego():
+    if not ES_WINDOWS:
+        return {"aviso": "No hay ningún juego abierto"}
+    ventanas = [(ventana, ruta) for ventana, ruta, _ in ventanas_abiertas()]
     elegido = elegir_juego(ventanas, USER.GetForegroundWindow(), carpetas_de_juegos())
     if not elegido:
         return {"aviso": "No hay ningún juego abierto"}

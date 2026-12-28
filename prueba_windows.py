@@ -32,6 +32,18 @@ pin = json.loads(m.CONFIG.read_text("utf-8"))["pin"]
 def orden(x):
     r = urllib.request.Request("http://127.0.0.1:8765/orden", json.dumps(x).encode(), {"X-Pin": pin}); a = urllib.request.urlopen(r, timeout=8); return a.status, a.read().decode()
 print(orden({"t":"hola"})); ver("dormir", lambda: 1790 < json.loads(orden({"t":"dormir","m":30})[1])["dormir"] <= 1800); print(orden({"t":"dormir","m":0}))
-ver("spotify sin app", lambda: orden({"t":"web","w":"spotify","s":"hola"})[0] == 200); ver("tecla", lambda: orden({"t":"tecla","k":"subir"})[0] == 200)
+ver("spotify sin app", lambda: orden({"t":"web","w":"spotify","s":"hola"})[0] == 200); 
+from pathlib import Path
+ch = [Path(os.environ[v])/"Google/Chrome/Application/chrome.exe" for v in ("ProgramFiles","ProgramFiles(x86)")]; print("chrome", [c.exists() for c in ch])
+Path("yt.html").write_text("<title>Prueba - YouTube</title>hola"); Path("ot.html").write_text("<title>Papeles</title>hola")
+cx = str(next(c for c in ch if c.exists())); subprocess.run("taskkill /f /im chrome.exe", capture_output=True); time.sleep(2)
+subprocess.Popen([cx, "--no-first-run", "--no-default-browser-check", "--new-window", Path("yt.html").resolve().as_uri()]); time.sleep(8)
+subprocess.Popen([cx, "--new-window", Path("ot.html").resolve().as_uri()]); time.sleep(5)
+v = m.ventanas_abiertas(); print([(t, r.rsplit(chr(92),1)[-1]) for _, r, t in v]); nc = lambda: sum("chrome.exe" in r for _, r, _ in m.ventanas_abiertas())
+yt = next((h for h, r, t in v if "YouTube" in t and "chrome" in r), None); n0 = nc(); print("activa antes", act() == yt)
+orden({"t":"web","w":"youtube"}); time.sleep(2); ver("lleva a la ventana abierta", lambda: yt and act() == yt and nc() == n0)
+orden({"t":"web","w":"youtube","s":"gatos"}); time.sleep(4); ver("buscar no abre otra ventana", lambda: nc() == n0 and act() == yt)
+orden({"t":"web","w":"netflix"}); time.sleep(4); ver("si no esta, abre una nueva", lambda: nc() == n0 + 1)
+ver("tecla", lambda: orden({"t":"tecla","k":"subir"})[0] == 200)
 ver("powrprof", lambda: bool(m.dll("powrprof", SetSuspendState=(ctypes.c_ubyte,)).SetSuspendState))
 q.kill(); print("RESULTADO", mal or "todo bien", flush=True); os._exit(1 if mal else 0)
