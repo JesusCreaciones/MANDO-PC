@@ -41,9 +41,14 @@ subprocess.Popen([cx, "--no-first-run", "--no-default-browser-check", "--new-win
 subprocess.Popen([cx, "--new-window", Path("ot.html").resolve().as_uri()]); time.sleep(5)
 v = m.ventanas_abiertas(); print([(t, r.rsplit(chr(92),1)[-1]) for _, r, t in v]); nc = lambda: sum("chrome.exe" in r for _, r, _ in m.ventanas_abiertas())
 yt = next((h for h, r, t in v if "YouTube" in t and "chrome" in r), None); n0 = nc(); print("activa antes", act() == yt)
-print("respuesta", orden({"t":"web","w":"youtube"})); time.sleep(2); print("activa", act(), "yt", yt, "ventanas", n0, nc(), [(h, t) for h, r, t in m.ventanas_abiertas()][:4]); ver("lleva a la ventana abierta", lambda: yt and act() == yt and nc() == n0)
-orden({"t":"web","w":"youtube","s":"gatos"}); time.sleep(4); ver("buscar no abre otra ventana", lambda: nc() == n0 and act() == yt)
-print("traer metodo", m.traer(next(h for h, r, t in m.ventanas_abiertas() if "Papeles" in t)), m.traer(yt)); orden({"t":"web","w":"netflix"}); time.sleep(4); ver("si no esta, abre una nueva", lambda: nc() == n0 + 1)
+u.GetClassNameW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_int]
+def quien():
+    h = act(); b = ctypes.create_unicode_buffer(200); u.GetClassNameW(h, b, 200); t = ctypes.create_unicode_buffer(200); m.USER.GetWindowTextW(h, t, 200)
+    return h, b.value, t.value, m.ruta_de(h or 0), "dueno", m.USER.GetWindow(h, 4)
+print("delante:", quien()); u.keybd_event(0x1B,0,0,0); u.keybd_event(0x1B,0,2,0); time.sleep(1); print("tras Esc:", quien())
+print("respuesta", orden({"t":"web","w":"youtube"})); time.sleep(2); print("delante:", quien()); print("activa", act(), "yt", yt, "ventanas", n0, nc(), [(h, t) for h, r, t in m.ventanas_abiertas()][:4]); ver("lleva a la ventana abierta", lambda: yt and act() == yt and nc() == n0)
+orden({"t":"web","w":"youtube","s":"gatos"}); time.sleep(4); print("delante:", quien(), [(h,t) for h,r,t in m.ventanas_abiertas()][:3]); ver("buscar no abre otra ventana", lambda: nc() == n0 and act() == yt)
+print("traer metodo", m.traer(yt)); orden({"t":"web","w":"netflix"}); time.sleep(4); ver("si no esta, abre una nueva", lambda: nc() == n0 + 1)
 ver("tecla", lambda: orden({"t":"tecla","k":"subir"})[0] == 200)
 ver("powrprof", lambda: bool(m.dll("powrprof", SetSuspendState=(ctypes.c_ubyte,)).SetSuspendState))
 q.kill(); print("RESULTADO", mal or "todo bien", flush=True); os._exit(1 if mal else 0)
