@@ -118,8 +118,9 @@ if ES_WINDOWS:
                EnumWindows=(I, AL_ENUMERAR, P), IsWindowVisible=(I, P), IsIconic=(I, P),
                ShowWindow=(I, P, I), SetForegroundWindow=(I, P), GetWindow=(P, P, U),
                GetWindowThreadProcessId=(U, P, P), GetWindowTextLengthW=(I, P),
-               GetWindowTextW=(I, P, ctypes.c_wchar_p, I))
-    KERNEL = dll("kernel32", OpenProcess=(P, U, I, U), CloseHandle=(I, P),
+               GetWindowTextW=(I, P, ctypes.c_wchar_p, I), BringWindowToTop=(I, P),
+               SwitchToThisWindow=(None, P, I), AttachThreadInput=(I, U, U, I))
+    KERNEL = dll("kernel32", GetCurrentThreadId=(U,), OpenProcess=(P, U, I, U), CloseHandle=(I, P),
                  QueryFullProcessImageNameW=(I, P, U, ctypes.c_wchar_p, P))
 
 
@@ -299,11 +300,35 @@ def volver_al_juego():
 
 
 def traer(ventana):
+    """Pone una ventana delante. Devuelve el numero del metodo que ha servido, o 0."""
     if USER.IsIconic(ventana):
         USER.ShowWindow(ventana, 9)
-    # Windows solo deja cambiar de ventana a quien acaba de pulsar una tecla
-    enviar([evento_tecla(0x12), evento_tecla(0x12, 0, 2)])
-    USER.SetForegroundWindow(ventana)
+
+    def con_tecla(vk):
+        # Windows solo deja cambiar de ventana a quien acaba de pulsar una tecla
+        enviar([evento_tecla(vk), evento_tecla(vk, 0, 2)])
+        time.sleep(0.05)
+        USER.SetForegroundWindow(ventana)
+
+    def unido():
+        otro = USER.GetWindowThreadProcessId(USER.GetForegroundWindow(), None)
+        propio = KERNEL.GetCurrentThreadId()
+        USER.AttachThreadInput(propio, otro, 1)
+        try:
+            USER.BringWindowToTop(ventana)
+            USER.SetForegroundWindow(ventana)
+        finally:
+            USER.AttachThreadInput(propio, otro, 0)
+
+    metodos = (lambda: con_tecla(0xE8),  # una tecla que no hace nada
+               lambda: USER.SwitchToThisWindow(ventana, 1), unido, lambda: con_tecla(0x12))
+    for numero, probar in enumerate(metodos, 1):
+        probar()
+        for _ in range(6):
+            if USER.GetForegroundWindow() == ventana:
+                return numero
+            time.sleep(0.05)
+    return 0
 
 
 # ---------- Volumen ----------
