@@ -3,6 +3,7 @@
 
 Solo usa la biblioteca estandar de Python. Doble clic para abrirlo.
 """
+import base64
 import ctypes
 import hmac
 import json
@@ -18,7 +19,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = 2  # sube este numero en cada cambio: solo se instala una version mayor
+VERSION = 3  # sube este numero en cada cambio: solo se instala una version mayor
 ORIGEN = "https://raw.githubusercontent.com/JesusCreaciones/mando-pc/main/mando.pyw"
 CADA = 120  # segundos entre comprobaciones
 PUERTO = 8765
@@ -169,7 +170,12 @@ class Peticion(BaseHTTPRequestHandler):
         self.wfile.write(cuerpo)
 
     def do_GET(self):
-        if self.path.split("?")[0] == "/":
+        ruta = self.path.split("?")[0]
+        if ruta == "/icono.png":
+            self.responder(200, ICONO, "image/png")
+        elif ruta == "/manifest.json":
+            self.responder(200, MANIFIESTO, "application/manifest+json")
+        elif ruta == "/":
             self.responder(200, PAGINA.replace("__VERSION__", str(VERSION)).encode("utf-8"), "text/html")
         else:
             self.responder(404)
@@ -252,12 +258,61 @@ def comprobar():
 
 # ---------- Pagina del movil ----------
 
+ICONO = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAMAAABlApw1AAAAYFBMVEX/xE//w07+wU76vk32u0z0ukzzuEvyuEvxuEvxt0vwtkvv"
+    "tkrutUrmr0jTokW2jT6LbjZbSysnJSAcHR4YGh0XGR0WGRwWGBwVGBwVFxwUFxwTFxwQFBsKEBoHDRkDCxiPfPTCAAAKkElEQVR4"
+    "Xu2da3OsKBCGFXWM4A3GWxzA//8vt8BJ5io0yhw3Vb6fdk5lKzzT3UB3AwnGP67gj4//ANhdhwvtrcMCe+uwwN46LLC3DgvsrcMC"
+    "e+uwwN46LLC3DgvsrcMCe+uwwN46LLC3DgvsrU9ZYBi6tm2uatt2GD5E+gGAoWva7sKFFHKaJaXgvG+b9gMUngGGtvnmYpLizCil"
+    "9VWUUnYWcpL80vqG8AkwNB2XE2eUVlVZJCgKg1lRFBVFVdWUDVLyoek9upM3gKFtuRSM1mURhSGK4xRjks/CGCcxCgOUlzVlfBJD"
+    "482ZPAH0DZeS0apAQZTgnJAsSx+UZZjkOInCMK9qJibedn7M4AWgb4U806oIUYxz/DT0e31hQhIUpFXNpOhbHwgeAPpGSFYXYZgQ"
+    "Yhj8j75wnqIwr6mQnQeEzQDz8HEYg0Z/Fc6TMKq8IGwFaLhk9Vd4ygHf/b0ygpFCEFvDeRtAO05q+Gn+GLEwzQgTbzaFwhaAoZGX"
+    "Og/WDV9JIdRs6rdMSBsA2stEyyBZ9e3/iOCwoGKLEdYDNKKto8jV91+UJ0HFpuZ7rR+tBRjaiZUBxjB3NynLw4JO41o3WgnQj5KS"
+    "aJP33JTHqOZ85ZqwDqDhvA5OZPvXPwvjoGJi3Wy0CqAR5yqErLpg5ahg0yqCNQCNZCXy5D4/yiNMVxGsAGgky325/00kCVcRuAN8"
+    "ZvxpijO0hsAZ4FPjT9MsXUPgCvC58a8kcARoxCf8/0fKBtJxLnID6Pi59B+/N+FT5ErgBDBceOV7/nwUjgsmnNZkJ4BW1qHn+f9Z"
+    "OSr7i0vJwgWgmWjgbfuwpDyopYsJHABawUjimDmuUO62oMEBhkv70QD+nYoS4hIGcIBmqoMPB8CsHJV8BIcBGKCVNPKQvkCUBzV8"
+    "XwcGGC9l9PEInpWlJyagGRoUwORA3g2To0p6BugFyxdmoK/Ev2UIfEsBtIDBAElRhqaC7rMypa/bv+rPzwtyVF6AZQoYQCfY3a98"
+    "UBYX5zpIwOFBkjiO4998GmfqY/ycn8IXAxhAs7yHUACTQ4UiLJQyNAcOVr2boihQ/GgEHJU+LdAJlp4WJsAsLthlYiVwkxTX7MzY"
+    "mVV6TsZRSc+MsTMtngjAJgBZwGAADcBVmQJS5crDeuKc84uQFSL6/50u6vNEoxcTDKAwgAD0gmVLBpgBhpaLGsW2hTpLCsbbYRi+"
+    "G0kR0SvW+XsYhqERCuheUBNAAJrJsIueAca+n2hhyxVUvHC9SWiFWtdvS273AkBQJSDdTADAwM/PHnqnK8Coq0WBudb7+7PXjYkJ"
+    "IM0iCkltAADK3MvOcRtUI/o6+DIty04AeVhD8mMAQKsDbkm3QY0qEGJTIDgB3PzNKDvAwFlhyGPuAMa+m2hhmE+dAPR+wp6b2QGa"
+    "iZrm+HuAUZVdDPOpGwDMh+wArxPE81ZCzUI/0vPpUtvJDQDmQ1YA8xz0sw7c3FTNp3ihduQGkOII4ENWAFsm9uhC4zh+N6r59Hba"
+    "cgRQ67a1TmcFsKXCLwAqEBY2Fo4ABJV3zrkgK8DAS2Mu/AZAte/rKH6deh0BsiRn3LYa2wAsk+hrDGgtbCwcAVIMmEhtAGrTYixm"
+    "vbPAvLF4baO5AkDKEzYAyyqwYAFFoBqZT4maKwAJK+tuwgogK3OqsmCBcexeW8muADgqW1ul1wZgWcaWLTCOg5pPH+hdARa/nDtZ"
+    "AAbV0TDWfUy/5Hk+dQVIs4TaKlx2AEMuoMtoc0LzXs1jouYMAJiGLACdoJaKutnMen/6m004AwDWYgtAK+m1AALIB97qPlFzB7CX"
+    "ee0Alpq0NdAa0dXhXD/dAcCYz9tjQEud7JoTNWcAgipbTmOxgG0rZwniWUN7TdTWAGychbwAXBO1U/Z3AXSiRk6qC3ytC+l+j7Gs"
+    "oqSKQ5ZGwb9woXlVpkXydwHmyuPfdaF5S5H91SC+bep2CGJbSg+YRtvbttoZ4P+wEjfiltj8RYCH1HIHAJXTPzV/nmTcCz0l984A"
+    "27fTtrqcOQbm8sqtxuUMkNlrc7aUcnhpncAt8FLgcgXQLSnLsQ8bgLk5YLLAmxKjKwCOymtLalk2AOtubikG3hV5XQEAWyErgDUl"
+    "WwB4W2Z3BQAsA1aAni+e8jAlNO8bHc4AHkqL4+Xbvbi71GpyBTil9nNDthgwdukXglgVU942+xwB1IEJa7feDjCZmqzv1oFGDAvt"
+    "VkcAUJPMCjBYguAliOeC4tuKtisAIATsAOPATW3iZwA1e+ZLfXE3AMgyBgGwrASPFniqJS6u2pCcGFBTAQH0hsNCzzHQSOOxGzcL"
+    "wM6rWGPA5kN3FhhaSY0Hn5wAYB4EATBX5+4GNUoaG28XOAHAPAgCYJ6HfgelUq8wNR7+cwLIQ0CbGwSgrg0sn7f5GdTbrt6GIMZR"
+    "2V8AV0QBMWDuVM4AoANb6mfPc8+rEapsf9usvTlyZq+sa0EAjI0yDaBmz/vUa0lEXbTq+r4dphoR9S1z0fR930yMnB7WPmOm6tAj"
+    "uxbIDSfX1W/6Bh5aVD9MhRKvYwWJUXXWn9nzjhFqAJgFTCZQAIunO16UxVGlVIapPgqMw0J/Jk9tFLABgAAGE2RxwekX+G5WlkUI"
+    "IfR7XpzE6iM6PXVCwQYAAhhMkMUFyP1/hQkh5DbeTH0kTyez4QaAAigTLB2ZOKEv31eD4AaAAhiXY/DJdajU6XvIGgCeRvWGyFai"
+    "8yhAQe5XoHVALz0T/TeXmNI0D629yRUAYy8s51Z8STeibAe13C2gLhEUsff7Pm+kHMh61m8FgHIiy7EDL3KYgVyCeA6Df3CXL0eV"
+    "wz0++DSqZ6Lx09eJ0xQnjheKwbOQUsdZ4f/S2L2yzCkAHC2gjwzg5JOBTEKXAHYH0IcYX66t+ZO6DQ29g3iVkwvN6xlKfW99fqTG"
+    "7/qqpCvAJwnU+OEXiVda4ErwiTjQ4wevwOsBtA2eE5DtytaN392FZhtE294GexXOwjXf/zoAdTHLeunNTXmCqHP8rplGrwJcenNS"
+    "jgoqO/BDAPdynoVm6bOU8EvEZuknthw2oD4AxvYiKUH50jVpF+lHzlY+EbYyBvTOTj80tz0fxkQ/M2e/8baglS40uxGvE3RXIVmh"
+    "LI+Qch9AFdc/gDqLxSoU5atXtSyPg5LKLU8tbrGAujImVE9mJYIaflFfZOu8+nqYhX7UdXLUCM61IayHzzZ4/5Z14E7tqBEQdnn5"
+    "LyMk0sPnG7zfE8A4NqMcaBWBX93N1MvHYamHv2rt8ulC12VtlILWBQrVq83mpUG/2xwWFe28DH9jEN/U9OrlacWg381+91RJlpGc"
+    "nKIQFRVlUl48fPtKG9aBR3Utl4qhzFEQRnGq3i3XlXNC1Avm+vHyAH2pt8ul5G27fub/gAvN0q+vS85orZ+OD4Mg1M0LhIIgQFFR"
+    "qtfjRz367a7/K28WuDI0A5eTbJl+u193j6qqqutaP+A/STF6Hb1PF/rV0Dat+vMJcpp0/04Iof6GguCXrtm2Zr2VXwv86Hvo1N+v"
+    "aPuu67q+U//5qT9i8RmAf6gDYG8dFthbhwX21mGBvXVYYG8dFthbhwX21mGBvXVYYG8dFthbhwX21mGBvXVYYG8dFthbf94C/wHY"
+    "t5NWrLkVxgAAAABJRU5ErkJggg=="
+)
+MANIFIESTO = json.dumps({
+    "name": "Mando PC", "short_name": "Mando PC", "start_url": "/", "display": "standalone",
+    "background_color": "#14171c", "theme_color": "#14171c",
+    "icons": [{"src": "/icono.png", "sizes": "192x192", "type": "image/png"}],
+}).encode("utf-8")
+
 PAGINA = r"""<!DOCTYPE html>
 <html lang="es"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Mando PC">
+<link rel="manifest" href="/manifest.json">
+<link rel="icon" href="/icono.png"><link rel="apple-touch-icon" href="/icono.png">
 <meta name="theme-color" content="#14171c"><title>Mando PC</title>
 <style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -460,7 +515,10 @@ def main():
     marco.pack()
     tk.Label(marco, text="Abre esto en el navegador del móvil:", font=("Segoe UI", 11)).pack()
     direccion = tk.Label(marco, font=("Segoe UI", 18, "bold"))
-    direccion.pack(pady=(2, 12))
+    direccion.pack(pady=(2, 0))
+    # Este nombre no cambia aunque cambie la IP
+    tk.Label(marco, text=f"o mejor: http://{socket.gethostname().lower()}.local:{PUERTO}",
+             font=("Segoe UI", 12)).pack(pady=(0, 12))
     tk.Label(marco, text="PIN", font=("Segoe UI", 11)).pack()
     tk.Label(marco, text=servidor.pin, font=("Consolas", 28, "bold")).pack(pady=(0, 12))
 
