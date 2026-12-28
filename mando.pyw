@@ -15,12 +15,14 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 import urllib.request
+import uuid
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = 7  # sube este numero en cada cambio: solo se instala una version mayor
+VERSION = 8  # sube este numero en cada cambio: solo se instala una version mayor
 ORIGEN = "https://raw.githubusercontent.com/JesusCreaciones/mando-pc/main/mando.pyw"
 CADA = 120  # segundos entre comprobaciones
 PUERTO = 8765
@@ -36,11 +38,14 @@ TECLAS = {  # nombre: (codigo de tecla de Windows, extendida)
     "espacio": (0x20, False), "intro": (0x0D, False), "escape": (0x1B, False),
     "borrar": (0x08, False), "izquierda": (0x25, True), "derecha": (0x27, True),
     "arriba": (0x26, True), "abajo": (0x28, True), "pantalla": (0x46, False),
-    "volver": (0xA6, True),
+    "volver": (0xA6, True), "intro_serie": (0x53, False),
 }
-WEBS = {
-    "netflix": "https://www.netflix.com/browse", "youtube": "https://www.youtube.com/",
-    "prime": "https://www.primevideo.com/", "disney": "https://www.disneyplus.com/home",
+WEBS = {  # nombre: (portada, busqueda)
+    "netflix": ("https://www.netflix.com/browse", "https://www.netflix.com/search?q="),
+    "youtube": ("https://www.youtube.com/", "https://www.youtube.com/results?search_query="),
+    "prime": ("https://www.primevideo.com/", "https://www.primevideo.com/search?phrase="),
+    "disney": ("https://www.disneyplus.com/home", "https://www.disneyplus.com/browse/search?q="),
+    "spotify": ("https://open.spotify.com/", "https://open.spotify.com/search/"),
 }
 BOTONES = {"izquierdo": (0x0002, 0x0004), "derecho": (0x0008, 0x0010)}
 
@@ -88,37 +93,92 @@ def limitar(valor, maximo):
     return max(-maximo, min(maximo, int(valor)))
 
 
+class RECT(ctypes.Structure):
+    _fields_ = [(lado, ctypes.c_long) for lado in ("izq", "arr", "der", "aba")]
+
+
+class MONITOR(ctypes.Structure):
+    _fields_ = [("tam", ctypes.c_uint32), ("todo", RECT), ("util", RECT), ("flags", ctypes.c_uint32)]
+
+
+def dll(nombre, **funciones):
+    """Copia propia de una DLL con los tipos de cada funcion: nombre=(resultado, argumentos...)."""
+    libreria = ctypes.WinDLL(nombre, use_last_error=True)
+    for funcion, (resultado, *argumentos) in funciones.items():
+        f = getattr(libreria, funcion)
+        f.restype, f.argtypes = resultado, argumentos
+    return libreria
+
+
+P, I, U = ctypes.c_void_p, ctypes.c_int, ctypes.c_uint32
+if ES_WINDOWS:
+    AL_ENUMERAR = ctypes.WINFUNCTYPE(I, P, P)
+    USER = dll("user32", GetForegroundWindow=(P,), MonitorFromWindow=(P, P, U),
+               GetMonitorInfoW=(I, P, P), GetCursorPos=(I, P), SetCursorPos=(I, I, I),
+               EnumWindows=(I, AL_ENUMERAR, P), IsWindowVisible=(I, P), IsIconic=(I, P),
+               ShowWindow=(I, P, I), SetForegroundWindow=(I, P), GetWindow=(P, P, U),
+               GetWindowThreadProcessId=(U, P, P), GetWindowTextLengthW=(I, P))
+    KERNEL = dll("kernel32", OpenProcess=(P, U, I, U), CloseHandle=(I, P),
+                 QueryFullProcessImageNameW=(I, P, U, ctypes.c_wchar_p, P))
+
+
+def pantalla_activa():
+    """Bordes de la pantalla donde esta la ventana que se esta usando."""
+    monitor = USER.MonitorFromWindow(USER.GetForegroundWindow(), 1)  # 1: si no hay, la principal
+    datos = MONITOR(tam=ctypes.sizeof(MONITOR))
+    if not USER.GetMonitorInfoW(monitor, ctypes.byref(datos)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return datos.todo.izq, datos.todo.arr, datos.todo.der, datos.todo.aba
+
+
 def saltar(direccion):
     """Flechas: a los lados mueve el cursor un hueco; arriba y abajo desplaza una fila.
 
-    El cursor se queda siempre en la pantalla principal.
+    El cursor se queda en la pantalla de la ventana que se esta usando.
     """
     if ES_WINDOWS:
-        usuario = ctypes.windll.user32
-        ancho, alto = usuario.GetSystemMetrics(0), usuario.GetSystemMetrics(1)
+        izq, arr, der, aba = pantalla_activa()
         punto = (ctypes.c_long * 2)()
-        usuario.GetCursorPos(ctypes.byref(punto))
+        USER.GetCursorPos(ctypes.byref(punto))
         x, y = punto
     else:
-        ancho, alto, x, y = 1920, 1080, 2500, 500
-    if not (0 <= x < ancho and 0 <= y < alto):  # estaba en otra pantalla
-        x, y = ancho // 2, alto // 2
+        izq, arr, der, aba, x, y = 0, 0, 1920, 1080, 2500, 500
+    ancho = der - izq
+    if not (izq <= x < der and arr <= y < aba):  # estaba en otra pantalla
+        x, y = izq + ancho // 2, (arr + aba) // 2
     paso = {"izquierda": -1, "derecha": 1}.get(direccion, 0) * ancho * 15 // 100
-    x = max(ancho * 4 // 100, min(ancho * 96 // 100, x + paso))
+    x = max(izq + ancho * 4 // 100, min(izq + ancho * 96 // 100, x + paso))
     if ES_WINDOWS:
-        usuario.SetCursorPos(x, y)
+        USER.SetCursorPos(x, y)
     else:
         registro.append((x, y))
     if direccion in ("arriba", "abajo"):
         enviar([evento_raton(datos=240 if direccion == "arriba" else -240, flags=0x0800)])
 
 
-def abrir_web(nombre):
-    """Abre una web de la lista en Chrome o, si no esta, en el navegador normal."""
-    url = WEBS[nombre]
+def cambiar_pantalla():
+    """Windows + Mayusculas + Derecha: pasa la ventana al otro monitor."""
+    teclas = ((0x5B, 1), (0x10, 0), (0x27, 1))
+    enviar([evento_tecla(vk, 0, ext) for vk, ext in teclas]
+           + [evento_tecla(vk, 0, ext | 2) for vk, ext in reversed(teclas)])
+
+
+# ---------- Webs y Spotify ----------
+
+def abrir_web(nombre, busqueda=""):
+    """Abre un servicio de la lista, o busca algo en el."""
+    portada, buscador = WEBS[nombre]
+    texto = urllib.parse.quote(busqueda.strip()[:200], safe="")
+    url = buscador + texto if texto else portada
     if not ES_WINDOWS:
         registro.append(url)
         return
+    if nombre == "spotify":
+        try:  # la aplicacion, si esta instalada
+            os.startfile("spotify:search:" + texto if texto else "spotify:")
+            return
+        except OSError:
+            pass
     for variable in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
         chrome = Path(os.environ.get(variable, "")) / "Google/Chrome/Application/chrome.exe"
         if chrome.is_absolute() and chrome.exists():
@@ -126,6 +186,187 @@ def abrir_web(nombre):
             subprocess.Popen([str(chrome), "--new-window", "--window-position=0,0", url])
             return
     webbrowser.open(url)
+
+
+# ---------- Volver al juego ----------
+
+PREFERIDO = "rocketleague.exe"
+NO_JUEGOS = {"epicgameslauncher.exe", "epicwebhelper.exe", "steam.exe", "steamwebhelper.exe",
+             "riotclientservices.exe", "riotclientux.exe", "wallpaper32.exe", "wallpaper64.exe"}
+
+
+def carpetas_de_juegos():
+    carpetas = ["\\steamapps\\common\\", "\\xboxgames\\", "\\riot games\\", "\\epic games\\"]
+    fichas = Path(os.environ.get("ProgramData", "C:/ProgramData")) / "Epic/EpicGamesLauncher/Data/Manifests"
+    for ficha in fichas.glob("*.item"):
+        try:
+            sitio = json.loads(ficha.read_text("utf-8")).get("InstallLocation")
+        except (OSError, ValueError, AttributeError):
+            continue
+        if isinstance(sitio, str) and len(sitio) > 3:
+            carpetas.append(sitio.replace("/", "\\").rstrip("\\").lower() + "\\")
+    return carpetas
+
+
+def ruta_de(ventana):
+    pid = U()
+    USER.GetWindowThreadProcessId(ventana, ctypes.byref(pid))
+    proceso = KERNEL.OpenProcess(0x1000, 0, pid)  # solo consultar su nombre
+    if not proceso:
+        return ""
+    try:
+        texto, largo = ctypes.create_unicode_buffer(1024), U(1024)
+        if KERNEL.QueryFullProcessImageNameW(proceso, 0, texto, ctypes.byref(largo)):
+            return texto.value.lower()
+        return ""
+    finally:
+        KERNEL.CloseHandle(proceso)
+
+
+def elegir_juego(ventanas, actual, carpetas):
+    """ventanas: [(id, ruta)], de la mas reciente a la mas antigua."""
+    juegos = [(v, r) for v, r in ventanas
+              if r.rsplit("\\", 1)[-1] not in NO_JUEGOS and any(c in r for c in carpetas)]
+    juegos.sort(key=lambda j: not j[1].endswith("\\" + PREFERIDO))  # Rocket League, el primero
+    ids = [v for v, _ in juegos]
+    if not ids:
+        return None
+    return ids[(ids.index(actual) + 1) % len(ids)] if actual in ids else ids[0]
+
+
+def volver_al_juego():
+    if not ES_WINDOWS:
+        return {"aviso": "No hay ningún juego abierto"}
+    ventanas = []
+
+    def mirar(ventana, _):
+        if USER.IsWindowVisible(ventana) and not USER.GetWindow(ventana, 4) \
+                and USER.GetWindowTextLengthW(ventana):
+            ventanas.append((ventana, ruta_de(ventana)))
+        return 1
+    USER.EnumWindows(AL_ENUMERAR(mirar), None)
+    elegido = elegir_juego(ventanas, USER.GetForegroundWindow(), carpetas_de_juegos())
+    if not elegido:
+        return {"aviso": "No hay ningún juego abierto"}
+    traer(elegido)
+    return {"aviso": "Volviendo al juego"}
+
+
+def traer(ventana):
+    if USER.IsIconic(ventana):
+        USER.ShowWindow(ventana, 9)
+    # Windows solo deja cambiar de ventana a quien acaba de pulsar una tecla
+    enviar([evento_tecla(0x12), evento_tecla(0x12, 0, 2)])
+    USER.SetForegroundWindow(ventana)
+
+
+# ---------- Volumen ----------
+
+def guid(texto):
+    return (ctypes.c_ubyte * 16).from_buffer_copy(uuid.UUID(texto).bytes_le)
+
+
+def metodo(objeto, indice, *tipos):
+    tabla = ctypes.cast(ctypes.cast(objeto, ctypes.POINTER(P))[0], ctypes.POINTER(P))
+    f = ctypes.WINFUNCTYPE(ctypes.HRESULT, P, *tipos)(tabla[indice])
+    return lambda *argumentos: f(objeto, *argumentos)
+
+
+def volumen(nuevo=None):
+    """Lee o cambia el volumen general. Devuelve (0-100, silenciado)."""
+    if not ES_WINDOWS:
+        if nuevo is not None:
+            registro.append(("volumen", nuevo))
+        return nuevo or 40, False
+    ole = ctypes.OleDLL("ole32")
+    ole.CoInitializeEx.argtypes = [P, U]
+    ole.CoCreateInstance.argtypes = [P, P, U, P, P]
+    ole.CoInitializeEx(None, 0)
+    objetos = []
+    try:
+        lista, salida, control = P(), P(), P()
+        ole.CoCreateInstance(guid("BCDE0395-E52F-467C-8E3D-C4579291692E"), None, 23,
+                             guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), ctypes.byref(lista))
+        objetos.append(lista)
+        metodo(lista, 4, I, I, P)(0, 1, ctypes.byref(salida))
+        objetos.append(salida)
+        metodo(salida, 3, P, U, P, P)(guid("5CDF2C82-841E-4546-9722-0CF74078229A"), 23, None,
+                                      ctypes.byref(control))
+        objetos.append(control)
+        if nuevo is not None:
+            metodo(control, 7, ctypes.c_float, P)(limitar(max(0, nuevo), 100) / 100, None)
+            metodo(control, 14, I, P)(0, None)
+        nivel, mudo = ctypes.c_float(), I()
+        metodo(control, 9, P)(ctypes.byref(nivel))
+        metodo(control, 15, P)(ctypes.byref(mudo))
+        return round(nivel.value * 100), bool(mudo.value)
+    finally:
+        for objeto in reversed(objetos):
+            metodo(objeto, 2)()
+        ctypes.windll.ole32.CoUninitialize()
+
+
+# ---------- Dormir ----------
+
+class Temporizador:
+    """Suspende el PC a una hora. Usa el reloj, por si el PC se duerme antes."""
+
+    def __init__(self):
+        self.hora = 0
+
+    def poner(self, minutos):
+        self.hora = time.time() + minutos * 60 if minutos else 0
+
+    def quedan(self):
+        return max(0, round(self.hora - time.time())) if self.hora else 0
+
+    def vencido(self):
+        """True una sola vez, cuando toca dormir."""
+        if not self.hora or time.time() < self.hora:
+            return False
+        tarde = time.time() - self.hora
+        self.hora = 0
+        return tarde < 60  # si el PC estaba ya dormido a esa hora, no hay que repetirlo
+
+    def vigilar(self):
+        while True:
+            time.sleep(1)
+            if self.vencido():
+                ejecutar({"t": "tecla", "k": "pausa"})
+                time.sleep(2)
+                suspender()
+
+
+temporizador = Temporizador()
+
+
+def suspender():
+    if not ES_WINDOWS:
+        registro.append("suspender")
+        return
+    dll("powrprof", SetSuspendState=(ctypes.c_ubyte,) + (ctypes.c_ubyte,) * 3).SetSuspendState(0, 0, 0)
+
+
+def mac():
+    """Direccion fisica de la tarjeta de red en uso, para encender el PC desde el movil."""
+    if not ES_WINDOWS:
+        return "00-11-22-33-44-55"
+    destino = int.from_bytes(socket.inet_aton(ip_local()), "little")
+    datos, largo = (ctypes.c_ubyte * 8)(), U(8)
+    if dll("iphlpapi", SendARP=(U, U, U, P, P)).SendARP(destino, 0, datos, ctypes.byref(largo)):
+        return ""
+    return "-".join(f"{b:02X}" for b in datos[:largo.value])
+
+
+def situacion(completa=False):
+    datos = {"dormir": temporizador.quedan()}
+    try:
+        datos["vol"], datos["mudo"] = volumen()
+    except OSError:
+        pass  # sin altavoces conectados
+    if completa:
+        datos["mac"] = mac()
+    return datos
 
 
 def ejecutar(orden):
@@ -141,7 +382,27 @@ def ejecutar(orden):
             raise ValueError(orden["d"])
         saltar(orden["d"])
     elif tipo == "web":
-        abrir_web(orden["w"])
+        abrir_web(orden["w"], str(orden.get("s", "")))
+    elif tipo == "juego":
+        return volver_al_juego()
+    elif tipo == "monitor":
+        cambiar_pantalla()
+    elif tipo == "volumen":
+        nivel, mudo = volumen(int(orden["v"]))
+        return {"vol": nivel, "mudo": mudo}
+    elif tipo == "dormir":
+        minutos = int(orden["m"])
+        if not 0 <= minutos <= 600:
+            raise ValueError(minutos)
+        temporizador.poner(minutos)
+        return situacion()
+    elif tipo == "suspender":
+        temporizador.poner(0)
+        # Un segundo de margen, para que al movil le llegue la respuesta
+        threading.Timer(1, suspender).start()
+        return {"aviso": "Suspendiendo el PC"}
+    elif tipo == "hola":
+        return situacion(completa=True)
     elif tipo == "clic":
         abajo, arriba = BOTONES[orden["b"]]
         enviar([evento_raton(flags=abajo), evento_raton(flags=arriba)])
@@ -155,8 +416,9 @@ def ejecutar(orden):
             eventos += [evento_tecla(0, unidad, 4), evento_tecla(0, unidad, 6)]
         if eventos:
             enviar(eventos)
-    elif tipo != "hola":
+    else:
         raise ValueError(tipo)
+    return None
 
 
 # ---------- PIN ----------
@@ -253,10 +515,11 @@ class Peticion(BaseHTTPRequestHandler):
         if estado != 200:
             return self.responder(estado)
         try:
-            ejecutar(json.loads(cuerpo))
+            resultado = ejecutar(json.loads(cuerpo))
         except (ValueError, KeyError, TypeError, OverflowError, OSError):
             return self.responder(400)
-        self.responder(200)
+        self.responder(200, json.dumps(resultado).encode("utf-8") if resultado else b"",
+                       "application/json")
 
 
 def mostrar_abierto():
@@ -303,6 +566,9 @@ def instalar(nuevo, destino):
 
 def vigilar(listo):
     while True:
+        if temporizador.hora:  # al reiniciar se perderia el temporizador
+            time.sleep(CADA)
+            continue
         try:
             with urllib.request.urlopen(ORIGEN, timeout=20) as respuesta:
                 nuevo = respuesta.read(2_000_000)
@@ -485,10 +751,14 @@ svg{width:26px;height:26px;display:block;margin:auto;fill:none;stroke:currentCol
 #estado::before{content:"";display:inline-block;width:8px;height:8px;margin-right:7px;border-radius:50%;background:#6fce97}
 #estado.mal{color:#ffb99a}
 #estado.mal::before{background:#ff7a4d}
-.webs{gap:8px}
-.webs button{font-size:14px;font-weight:700;color:#14171c;box-shadow:inset 0 1px 0 #ffffff80,0 3px 0 #0d0f12,0 5px 10px #0006}
+.webs{gap:7px}
+.webs span{display:block;margin-top:4px}
+.webs svg{width:24px;height:24px;stroke-width:2}
+.fila.webs button{min-height:64px}
+.fila.busca button{min-height:48px}
+.webs button{min-width:0;font-size:11.5px;line-height:1.1;font-weight:700;color:#14171c;box-shadow:inset 0 1px 0 #ffffff80,0 3px 0 #0d0f12,0 5px 10px #0006}
 .webs button:active{box-shadow:inset 0 1px 0 #ffffff50,0 0 0 #0d0f12}
-.w1{background:#7fd1c4}.w2{background:#b9a5ee}.w3{background:#f5a583}.w4{background:#b5d67c}
+.w1{background:#7fd1c4}.w2{background:#b9a5ee}.w3{background:#f5a583}.w4{background:#b5d67c}.w5{background:#f3cf6b}
 .modos{display:flex;gap:4px;padding:4px;border-radius:16px;background:#0f1114;box-shadow:inset 0 1px 4px #000}
 .modos button{flex:1;min-height:36px;border-radius:12px;font-size:14px;color:#b9b3a6;background:none;box-shadow:none}
 .modos button:active{transform:none}
@@ -512,6 +782,7 @@ svg{width:26px;height:26px;display:block;margin:auto;fill:none;stroke:currentCol
  display:grid;place-items:center;text-align:center;color:#a8a294;font-size:14px;line-height:1.4;touch-action:none;padding:16px}
 #teclado{align-content:center;gap:12px}
 #teclado .fila{width:100%}
+#teclado .fila button{font-size:14px}
 input{min-width:0;min-height:52px;border-radius:18px;border:1px solid #565d68;background:#0f1114;
  color:inherit;padding:0 16px;font-family:inherit;font-size:17px;user-select:text;-webkit-user-select:text}
 #texto{width:100%}
@@ -521,11 +792,21 @@ input{min-width:0;min-height:52px;border-radius:18px;border:1px solid #565d68;ba
  box-shadow:inset 0 1px 0 #fff9,0 4px 0 #8a5d12,0 8px 16px #0008}
 .repro .pausa:active{transform:translateY(4px);box-shadow:inset 0 1px 0 #fff6,0 0 0 #8a5d12}
 .repro .pausa svg{width:38px;height:38px}
-.volumen{gap:0;border-radius:20px;overflow:hidden;background:linear-gradient(#3a4048,#2c3138);
- box-shadow:inset 0 1px 0 #ffffff1f,0 3px 0 #0d0f12,0 5px 10px #0006;flex:none}
-.volumen button{min-height:52px;border-radius:0;background:none;box-shadow:none}
-.volumen button+button{border-left:1px solid #0f1114}
-.volumen button:active{transform:none;background:#ffffff1f}
+.volumen{align-items:center;gap:8px}
+.volumen button{flex:none;width:46px;min-height:46px;font-size:24px}
+.volumen button[aria-pressed=true]{color:#1c1503;background:#f2b84b}
+.volumen output{width:30px;text-align:right;font-weight:700;font-size:15px;font-variant-numeric:tabular-nums}
+#vol{-webkit-appearance:none;appearance:none;flex:1;min-width:0;min-height:44px;margin:0;padding:0;border:0;background:none;touch-action:none}
+#vol::-webkit-slider-runnable-track{height:10px;border-radius:5px;box-shadow:inset 0 1px 3px #000;
+ background:linear-gradient(90deg,#f2b84b var(--v,0%),#0f1114 var(--v,0%))}
+#vol::-webkit-slider-thumb{-webkit-appearance:none;width:26px;height:26px;margin-top:-8px;border-radius:50%;background:#fff3d9;box-shadow:0 2px 6px #000a}
+#mas{align-content:center;gap:10px}
+#mas .fila{width:100%}
+#mas .fila button{min-height:42px}
+#mas .destaca{color:#1c1503;background:linear-gradient(#ffd077,#eba835)}
+#mas button[aria-pressed=true]{color:#1c1503;background:#f2b84b}
+.nota{font-size:13px;color:#b9b3a6;text-align:center}
+#mac{user-select:text;-webkit-user-select:text;color:#f3efe6}
 #entrada .cuerpo{justify-content:center;gap:18px;text-align:center}
 #entrada input{font-size:30px;font-weight:700;text-align:center;letter-spacing:10px;min-height:70px}
 #entrar{min-height:58px;font-size:18px;color:#1c1503;background:linear-gradient(#ffd077,#eba835)}
@@ -542,15 +823,17 @@ h1{font-size:23px;margin:0}
 <main id="mando" hidden><div class="cuerpo">
  <div id="estado" role="status">Conectado</div>
  <div class="fila webs">
-  <button class="w1" data-w="netflix">Netflix</button>
-  <button class="w2" data-w="youtube">YouTube</button>
-  <button class="w3" data-w="prime">Prime Video</button>
-  <button class="w4" data-w="disney">Disney+</button>
+  <button class="w1" data-w="netflix"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 10l1.500 11h9L18 10zM10 10l.500 11M14 10l-.500 11M6 10a2.500 2.500 0 0 1 1-4.500 3 3 0 0 1 5-2 3 3 0 0 1 5 2 2.500 2.500 0 0 1 1 4.500"/></svg><span>Netflix</span></button>
+  <button class="w2" data-w="youtube"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="8" width="18" height="12" rx="3"/><path d="M8 3l4 5 4-5M16.500 12v0M16.500 16v0"/></svg><span>YouTube</span></button>
+  <button class="w3" data-w="prime"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10h16v10H4zM4 10l-.600-3.500L19 3.500l.600 3.300zM8.500 5.700l2 3.300M13.500 4.700l2 3.300"/></svg><span>Prime Video</span></button>
+  <button class="w4" data-w="disney"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a5.500 6.500 0 0 1 0 13 5.500 6.500 0 0 1 0-13zM12 16c-2 2 2 3 0 6"/></svg><span>Disney+</span></button>
+  <button class="w5" data-w="spotify"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 15v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="14" width="4.500" height="7" rx="2"/><rect x="16.500" y="14" width="4.500" height="7" rx="2"/></svg><span>Spotify</span></button>
  </div>
  <div class="modos">
   <button data-m="flechas">Flechas</button>
   <button data-m="raton">Ratón</button>
-  <button data-m="teclado">Teclado</button>
+  <button data-m="teclado">Buscar</button>
+  <button data-m="mas">Más</button>
  </div>
  <div id="flechas" class="zona"><div class="cruz">
   <button data-d="arriba" data-rep aria-label="Subir"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 15l7-7 7 7"/></svg></button>
@@ -567,9 +850,24 @@ h1{font-size:23px;margin:0}
   </div>
  </div>
  <div id="teclado" class="zona">
-  <input id="texto" aria-label="Texto para escribir en el PC" placeholder="Escribir en el PC" autocomplete="off">
-  <div class="fila"><button id="mandar">Enviar texto</button><button data-k="intro">Intro</button></div>
-  <div class="fila"><button data-k="espacio">Espacio</button><button data-k="borrar" data-rep>Borrar</button></div>
+  <input id="texto" aria-label="Qué quieres buscar o escribir" placeholder="Peli, serie, canción…" autocomplete="off">
+  <div class="fila webs busca">
+   <button class="w1" data-q="netflix" aria-label="Buscar en Netflix"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 10l1.500 11h9L18 10zM10 10l.500 11M14 10l-.500 11M6 10a2.500 2.500 0 0 1 1-4.500 3 3 0 0 1 5-2 3 3 0 0 1 5 2 2.500 2.500 0 0 1 1 4.500"/></svg></button>
+   <button class="w2" data-q="youtube" aria-label="Buscar en YouTube"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="8" width="18" height="12" rx="3"/><path d="M8 3l4 5 4-5M16.500 12v0M16.500 16v0"/></svg></button>
+   <button class="w3" data-q="prime" aria-label="Buscar en Prime Video"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10h16v10H4zM4 10l-.600-3.500L19 3.500l.600 3.300zM8.500 5.700l2 3.300M13.500 4.700l2 3.300"/></svg></button>
+   <button class="w4" data-q="disney" aria-label="Buscar en Disney+"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a5.500 6.500 0 0 1 0 13 5.500 6.500 0 0 1 0-13zM12 16c-2 2 2 3 0 6"/></svg></button>
+   <button class="w5" data-q="spotify" aria-label="Buscar en Spotify"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 15v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="14" width="4.500" height="7" rx="2"/><rect x="16.500" y="14" width="4.500" height="7" rx="2"/></svg></button>
+  </div>
+  <div class="nota">Toca dónde buscarlo, o escríbelo donde está el cursor:</div>
+  <div class="fila"><button id="mandar">Escribir</button><button data-k="intro">Intro</button><button data-k="espacio">Espacio</button><button data-k="borrar" data-rep>Borrar</button></div>
+ </div>
+ <div id="mas" class="zona">
+  <div class="fila"><button id="juego" class="destaca">Volver al juego</button></div>
+  <div class="fila"><button id="monitor">Cambiar de pantalla</button><button data-k="intro_serie">Saltar intro</button></div>
+  <div class="nota" id="sueno">Suspender el PC dentro de</div>
+  <div class="fila"><button data-min="30">30 min</button><button data-min="60">1 h</button><button data-min="90">1 h 30</button><button data-min="0">Quitar</button></div>
+  <div class="fila"><button id="suspender">Suspender ahora</button></div>
+  <div class="nota">Dirección MAC: <span id="mac">sin datos</span></div>
  </div>
  <div class="fila">
   <button data-k="volver">Volver</button>
@@ -582,9 +880,11 @@ h1{font-size:23px;margin:0}
   <button data-k="derecha" data-rep aria-label="Adelantar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6l6 6-6 6M5 6l6 6-6 6"/></svg></button>
  </div>
  <div class="fila volumen">
-  <button data-k="bajar" data-rep aria-label="Bajar volumen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.500 9.500zM16 12h5"/></svg></button>
-  <button data-k="silencio" aria-label="Silencio"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.500 9.500zM16.500 9.500l5 5M21.500 9.500l-5 5"/></svg></button>
-  <button data-k="subir" data-rep aria-label="Subir volumen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.500 9.500zM16 12h6M19 9v6"/></svg></button>
+  <button data-k="silencio" id="mudo" aria-label="Silencio"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.500 9.500zM16.500 9.500l5 5M21.500 9.500l-5 5"/></svg></button>
+  <button data-k="bajar" data-rep aria-label="Bajar volumen">−</button>
+  <input type="range" id="vol" min="0" max="100" value="0" aria-label="Volumen">
+  <button data-k="subir" data-rep aria-label="Subir volumen">+</button>
+  <output id="nivel">–</output>
  </div>
 </div></main>
 <script>
@@ -598,8 +898,24 @@ async function pedir(orden) {
       body: JSON.stringify(orden), signal: c.signal});
     const v = r.headers.get('X-Version');
     if (r.status === 200 && v && v !== '__VERSION__' && !$('texto').value) location.reload();
+    const cuerpo = r.status === 200 ? await r.text() : '';
+    if (cuerpo) aplicar(JSON.parse(cuerpo));
     return r.status;
   } catch (e) { return 0; } finally { clearTimeout(t); }
+}
+let dormir = 0, tocado = 0, aviso = '', avisoT;
+function pintarVol(v) { $('vol').value = v; $('vol').style.setProperty('--v', v + '%'); $('nivel').textContent = v; }
+function pintarEstado() {
+  $('estado').textContent = aviso || (dormir ? 'Conectado · se suspende en ' + Math.ceil(dormir / 60) + ' min' : 'Conectado');
+  $('sueno').textContent = dormir ? 'Se suspende en ' + Math.ceil(dormir / 60) + ' min' : 'Suspender el PC dentro de';
+}
+function avisar(t) { aviso = t; clearTimeout(avisoT); avisoT = setTimeout(() => { aviso = ''; pintarEstado(); }, 3000); pintarEstado(); }
+function aplicar(d) {
+  if ('vol' in d && Date.now() - tocado > 700) pintarVol(d.vol);
+  if ('mudo' in d) $('mudo').setAttribute('aria-pressed', d.mudo);
+  if ('dormir' in d) dormir = d.dormir;
+  if (d.mac) $('mac').textContent = d.mac;
+  if (d.aviso) avisar(d.aviso);
 }
 function mostrar(s) {
   if (s === 401 || s === 429) {
@@ -607,12 +923,13 @@ function mostrar(s) {
     $('aviso').textContent = s === 429 ? 'Demasiados intentos. Espera un poco.' : 'Ese PIN no es correcto.';
     return;
   }
-  $('estado').textContent = s === 200 ? 'Conectado' : s ? 'El PC no ha aceptado la orden'
+  if (s === 200) pintarEstado();
+  else $('estado').textContent = s ? 'El PC no ha aceptado la orden'
     : 'Sin conexión: mira que el PC esté encendido y en la misma wifi';
   $('estado').className = s === 200 ? '' : 'mal';
 }
 // Una orden cada vez, para que lleguen en orden
-let cola = [], ocupado = false, mx = 0, my = 0, rueda = 0;
+let cola = [], ocupado = false, mx = 0, my = 0, rueda = 0, volNuevo = null, volT;
 async function vaciar() {
   if (ocupado) return;
   ocupado = true;
@@ -620,11 +937,13 @@ async function vaciar() {
     let o, x = Math.trunc(mx), y = Math.trunc(my), w = Math.trunc(rueda);
     if (x || y) { o = {t: 'mover', x, y}; mx -= x; my -= y; }
     else if (cola.length) o = cola.shift();
+    else if (volNuevo !== null) { o = {t: 'volumen', v: volNuevo}; volNuevo = null; }
     else if (w) { o = {t: 'rueda', y: w}; rueda -= w; }
     else break;
     const s = await pedir(o);
     mostrar(s);
-    if (s !== 200) { cola = []; mx = my = rueda = 0; }
+    if (o.t === 'tecla' && ['subir', 'bajar', 'silencio'].includes(o.k)) { clearTimeout(volT); volT = setTimeout(latido, 250); }
+    if (s !== 200) { volNuevo = null; cola = []; mx = my = rueda = 0; }
   }
   ocupado = false;
 }
@@ -644,7 +963,22 @@ document.querySelectorAll('[data-k],[data-d]').forEach(b => {
 document.querySelectorAll('[data-w]').forEach(b => b.onclick = () => mandar({t: 'web', w: b.dataset.w}));
 document.querySelectorAll('[data-b]').forEach(b => b.onclick = () => mandar({t: 'clic', b: b.dataset.b}));
 
-const zonas = ['flechas', 'raton', 'teclado'];
+$('vol').oninput = () => { tocado = Date.now(); volNuevo = +$('vol').value; pintarVol(volNuevo); vaciar(); };
+document.querySelectorAll('[data-q]').forEach(b => b.onclick = () => {
+  const s = $('texto').value.trim();
+  if (!s) { $('texto').focus(); return; }
+  mandar({t: 'web', w: b.dataset.q, s}); $('texto').value = ''; $('texto').blur();
+});
+$('juego').onclick = () => mandar({t: 'juego'});
+$('monitor').onclick = () => mandar({t: 'monitor'});
+document.querySelectorAll('[data-min]').forEach(b => b.onclick = () => mandar({t: 'dormir', m: +b.dataset.min}));
+let seguro;
+$('suspender').onclick = () => {
+  const b = $('suspender'), fin = () => { clearTimeout(seguro); seguro = 0; b.textContent = 'Suspender ahora'; b.setAttribute('aria-pressed', false); };
+  if (seguro) { fin(); mandar({t: 'suspender'}); return; }
+  b.textContent = '¿Seguro? Toca otra vez'; b.setAttribute('aria-pressed', true); seguro = setTimeout(fin, 3000);
+};
+const zonas = ['flechas', 'raton', 'teclado', 'mas'];
 function modo(m) {
   if (!zonas.includes(m)) m = 'flechas';
   zonas.forEach(z => $(z).hidden = z !== m);
@@ -681,7 +1015,7 @@ panel.onpointercancel = e => dedos.delete(e.pointerId);
 
 function escribir() { const s = $('texto').value; if (s) { mandar({t: 'texto', s}); $('texto').value = ''; } }
 $('mandar').onclick = escribir;
-$('texto').onkeydown = e => { if (e.key === 'Enter') escribir(); };
+
 
 async function entrar() {
   pin = $('pin').value.trim();
@@ -808,6 +1142,7 @@ def main():
         return
     servidor.pin = cargar_pin()
     threading.Thread(target=servidor.serve_forever, daemon=True).start()
+    threading.Thread(target=temporizador.vigilar, daemon=True).start()
 
     marco = tk.Frame(ventana, padx=28, pady=20)
     marco.pack()
