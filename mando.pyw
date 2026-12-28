@@ -209,6 +209,8 @@ def abrir_web(nombre, busqueda=""):
         time.sleep(0.4)  # la busqueda se abre como pestana de la ventana que esta delante
     if nombre == "spotify":
         try:  # la aplicacion, si esta instalada
+            import winreg
+            winreg.CloseKey(winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, "spotify"))
             os.startfile("spotify:search:" + texto if texto else "spotify:")
             return
         except OSError:

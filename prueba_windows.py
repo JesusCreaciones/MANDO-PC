@@ -45,7 +45,7 @@ u.GetClassNameW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_int]
 def quien():
     h = act(); b = ctypes.create_unicode_buffer(200); u.GetClassNameW(h, b, 200); t = ctypes.create_unicode_buffer(200); m.USER.GetWindowTextW(h, t, 200)
     return h, b.value, t.value, m.ruta_de(h or 0), "dueno", m.USER.GetWindow(h, 4)
-print("delante:", quien()); u.keybd_event(0x1B,0,0,0); u.keybd_event(0x1B,0,2,0); time.sleep(1); print("tras Esc:", quien())
+print("delante:", quien()); ver('spotify sin app no saca avisos', lambda: quien()[1] != 'Open With')
 print("respuesta", orden({"t":"web","w":"youtube"})); time.sleep(2); print("delante:", quien()); print("activa", act(), "yt", yt, "ventanas", n0, nc(), [(h, t) for h, r, t in m.ventanas_abiertas()][:4]); ver("lleva a la ventana abierta", lambda: yt and act() == yt and nc() == n0)
 orden({"t":"web","w":"youtube","s":"gatos"}); time.sleep(4); print("delante:", quien(), [(h,t) for h,r,t in m.ventanas_abiertas()][:3]); ver("buscar no abre otra ventana", lambda: nc() == n0 and act() == yt)
 print("traer metodo", m.traer(yt)); orden({"t":"web","w":"netflix"}); time.sleep(4); ver("si no esta, abre una nueva", lambda: nc() == n0 + 1)
