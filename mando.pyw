@@ -20,7 +20,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = 6  # sube este numero en cada cambio: solo se instala una version mayor
+VERSION = 7  # sube este numero en cada cambio: solo se instala una version mayor
 ORIGEN = "https://raw.githubusercontent.com/JesusCreaciones/mando-pc/main/mando.pyw"
 CADA = 120  # segundos entre comprobaciones
 PUERTO = 8765
@@ -460,96 +460,133 @@ PAGINA = r"""<!DOCTYPE html>
 <meta name="apple-mobile-web-app-title" content="Mando PC">
 <link rel="manifest" href="/manifest.json">
 <link rel="icon" href="/icono.png"><link rel="apple-touch-icon" href="/icono.png">
-<meta name="theme-color" content="#14171c"><title>Mando PC</title>
+<meta name="theme-color" content="#0c0e11"><title>Mando PC</title>
 <style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 [hidden]{display:none!important}
-html,body{height:100%;margin:0;background:#14171c;color:#eef1f5;
- font:16px system-ui,sans-serif;overscroll-behavior:none}
+html,body{height:100%;margin:0;background:#0c0e11;color:#f3efe6;
+ font:16px ui-rounded,"SF Pro Rounded",system-ui,sans-serif;overscroll-behavior:none}
 body{user-select:none;-webkit-user-select:none}
-main{min-height:100dvh;max-width:520px;margin:auto;display:flex;flex-direction:column;gap:10px;
- padding:calc(12px + env(safe-area-inset-top)) 14px calc(14px + env(safe-area-inset-bottom))}
-#estado{min-height:20px;font-size:14px;color:#aab3c0;text-align:center}
-#estado.mal{color:#ffb27a}
+main{min-height:100dvh;max-width:440px;margin:auto;display:flex;
+ padding:calc(8px + env(safe-area-inset-top)) 10px calc(10px + env(safe-area-inset-bottom))}
+.cuerpo{flex:1;min-width:0;display:flex;flex-direction:column;gap:12px;padding:14px 16px 16px;border-radius:40px;
+ background:linear-gradient(#262a30,#1a1d22 45%,#15181c);
+ box-shadow:inset 0 1px 0 #ffffff24,inset 0 0 0 1px #ffffff0d,0 14px 40px #000a}
+button{border:0;margin:0;padding:0;border-radius:18px;color:inherit;font-family:inherit;font-size:15px;font-weight:600;line-height:1.15;
+ background:linear-gradient(#3a4048,#2c3138);box-shadow:inset 0 1px 0 #ffffff1f,0 3px 0 #0d0f12,0 5px 10px #0006;
+ touch-action:manipulation;transition:transform .07s,box-shadow .07s}
+button:active{transform:translateY(3px);box-shadow:inset 0 1px 0 #ffffff14,0 0 0 #0d0f12}
+button:focus-visible,input:focus-visible{outline:3px solid #f2b84b;outline-offset:2px}
+svg{width:26px;height:26px;display:block;margin:auto;fill:none;stroke:currentColor;stroke-width:2.4;
+ stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
 .fila{display:flex;gap:10px}
-.modo button{min-height:44px;font-size:15px;color:#aab3c0}
-.modo button[aria-pressed=true]{background:#eef1f5;color:#14171c}
-#flechas{flex:1;min-height:190px;display:grid;grid-template-columns:1fr 1fr 1fr;grid-template-rows:repeat(3,1fr);gap:8px}
-#flechas button{min-height:56px}
-#flechas svg{width:28px;height:28px;display:block;margin:auto;fill:none;stroke:currentColor;stroke-width:3;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
-#flechas .ok{background:#f2b84b;color:#1c1503;font-size:20px}
-button{flex:1;min-height:58px;border:0;border-radius:14px;background:#262b34;color:inherit;
- font:600 16px system-ui,sans-serif;touch-action:manipulation}
-button:active{background:#3a4250}
+.fila button{flex:1;min-height:48px}
+#estado{min-height:18px;font-size:13px;text-align:center;color:#b9b3a6}
+#estado::before{content:"";display:inline-block;width:8px;height:8px;margin-right:7px;border-radius:50%;background:#6fce97}
+#estado.mal{color:#ffb99a}
+#estado.mal::before{background:#ff7a4d}
 .webs{gap:8px}
-.webs button{min-height:48px;font-size:14px;padding:0 4px}
-.grande{min-height:72px;background:#f2b84b;color:#1c1503;font-size:21px}
-.grande:active{background:#d79c2f}
-#panel{flex:1;min-height:190px;border-radius:14px;background:#1c2027;border:1px solid #343b47;
- display:grid;place-items:center;text-align:center;color:#aab3c0;font-size:14px;touch-action:none;padding:12px}
-input{flex:3;min-width:0;min-height:52px;border-radius:14px;border:1px solid #4a5361;background:#1c2027;
- color:inherit;padding:0 14px;font-size:17px;user-select:text;-webkit-user-select:text}
-#entrada{justify-content:center}
-#entrada input{flex:none;text-align:center;font-size:28px;letter-spacing:8px;min-height:66px}
-#entrada button{flex:none}
-h1{font-size:22px;margin:0;text-align:center}
+.webs button{font-size:14px;font-weight:700;color:#14171c;box-shadow:inset 0 1px 0 #ffffff80,0 3px 0 #0d0f12,0 5px 10px #0006}
+.webs button:active{box-shadow:inset 0 1px 0 #ffffff50,0 0 0 #0d0f12}
+.w1{background:#7fd1c4}.w2{background:#b9a5ee}.w3{background:#f5a583}.w4{background:#b5d67c}
+.modos{display:flex;gap:4px;padding:4px;border-radius:16px;background:#0f1114;box-shadow:inset 0 1px 4px #000}
+.modos button{flex:1;min-height:36px;border-radius:12px;font-size:14px;color:#b9b3a6;background:none;box-shadow:none}
+.modos button:active{transform:none}
+.modos button[aria-pressed=true]{background:#3a4048;color:#fff}
+.zona{flex:1;min-height:216px;display:grid;place-items:center}
+#flechas .cruz{position:relative;width:min(62vw,37dvh,280px);min-width:210px;aspect-ratio:1;border-radius:50%;
+ background:linear-gradient(#3d434c,#292e34);box-shadow:inset 0 1px 0 #ffffff26,0 0 0 8px #0f1114,0 0 0 9px #ffffff12,0 12px 24px #0008}
+.cruz button{position:absolute;inset:0;border-radius:50%;background:none;box-shadow:none}
+.cruz button:active{transform:none;background:#ffffff1f}
+.cruz svg{position:absolute;width:32px;height:32px}
+.cruz [data-d=arriba]{clip-path:polygon(0 0,100% 0,50% 50%)}.cruz [data-d=arriba] svg{top:7%;left:calc(50% - 16px)}
+.cruz [data-d=abajo]{clip-path:polygon(0 100%,100% 100%,50% 50%)}.cruz [data-d=abajo] svg{bottom:7%;left:calc(50% - 16px)}
+.cruz [data-d=izquierda]{clip-path:polygon(0 0,0 100%,50% 50%)}.cruz [data-d=izquierda] svg{left:7%;top:calc(50% - 16px)}
+.cruz [data-d=derecha]{clip-path:polygon(100% 0,100% 100%,50% 50%)}.cruz [data-d=derecha] svg{right:7%;top:calc(50% - 16px)}
+.cruz .ok{inset:27%;font-size:22px;font-weight:800;color:#1c1503;background:linear-gradient(#ffd077,#eba835);
+ box-shadow:inset 0 1px 0 #fff9,0 0 0 6px #14171b,0 4px 10px #0009}
+.cruz .ok:active{transform:scale(.95);background:#dc9a2b}
+#raton{display:flex;flex-direction:column;gap:12px}
+#raton .fila{width:100%}
+#panel{flex:1;width:100%;min-height:150px;border-radius:24px;background:#0f1114;box-shadow:inset 0 2px 8px #000,inset 0 0 0 1px #ffffff12;
+ display:grid;place-items:center;text-align:center;color:#a8a294;font-size:14px;line-height:1.4;touch-action:none;padding:16px}
+#teclado{align-content:center;gap:12px}
+#teclado .fila{width:100%}
+input{min-width:0;min-height:52px;border-radius:18px;border:1px solid #565d68;background:#0f1114;
+ color:inherit;padding:0 16px;font-family:inherit;font-size:17px;user-select:text;-webkit-user-select:text}
+#texto{width:100%}
+.repro{align-items:center;justify-content:center;gap:18px}
+.repro button{flex:none;width:60px;height:60px;border-radius:50%}
+.repro .pausa{width:78px;height:78px;color:#1c1503;background:linear-gradient(#ffd077,#eba835);
+ box-shadow:inset 0 1px 0 #fff9,0 4px 0 #8a5d12,0 8px 16px #0008}
+.repro .pausa:active{transform:translateY(4px);box-shadow:inset 0 1px 0 #fff6,0 0 0 #8a5d12}
+.repro .pausa svg{width:38px;height:38px}
+.volumen{gap:0;border-radius:20px;overflow:hidden;background:linear-gradient(#3a4048,#2c3138);
+ box-shadow:inset 0 1px 0 #ffffff1f,0 3px 0 #0d0f12,0 5px 10px #0006;flex:none}
+.volumen button{min-height:52px;border-radius:0;background:none;box-shadow:none}
+.volumen button+button{border-left:1px solid #0f1114}
+.volumen button:active{transform:none;background:#ffffff1f}
+#entrada .cuerpo{justify-content:center;gap:18px;text-align:center}
+#entrada input{font-size:30px;font-weight:700;text-align:center;letter-spacing:10px;min-height:70px}
+#entrar{min-height:58px;font-size:18px;color:#1c1503;background:linear-gradient(#ffd077,#eba835)}
+#aviso{min-height:22px;color:#ffb99a}
+h1{font-size:23px;margin:0}
+@media (prefers-reduced-motion:reduce){button{transition:none}}
 </style></head><body>
-<main id="entrada" hidden>
+<main id="entrada" hidden><div class="cuerpo">
  <h1><label for="pin">PIN que sale en el PC</label></h1>
  <input id="pin" inputmode="numeric" maxlength="6" autocomplete="off">
- <button id="entrar" class="grande">Entrar</button>
- <div id="aviso" role="status" style="text-align:center"></div>
-</main>
-<main id="mando" hidden>
+ <button id="entrar">Entrar</button>
+ <div id="aviso" role="status"></div>
+</div></main>
+<main id="mando" hidden><div class="cuerpo">
  <div id="estado" role="status">Conectado</div>
  <div class="fila webs">
-  <button data-w="netflix">Netflix</button>
-  <button data-w="youtube">YouTube</button>
-  <button data-w="prime">Prime Video</button>
-  <button data-w="disney">Disney+</button>
+  <button class="w1" data-w="netflix">Netflix</button>
+  <button class="w2" data-w="youtube">YouTube</button>
+  <button class="w3" data-w="prime">Prime Video</button>
+  <button class="w4" data-w="disney">Disney+</button>
  </div>
- <button class="grande" data-k="pausa">Pausa / Seguir</button>
- <div class="fila">
-  <button data-k="bajar" data-rep>Vol −</button>
-  <button data-k="silencio">Silencio</button>
-  <button data-k="subir" data-rep>Vol +</button>
+ <div class="modos">
+  <button data-m="flechas">Flechas</button>
+  <button data-m="raton">Ratón</button>
+  <button data-m="teclado">Teclado</button>
  </div>
- <div class="fila">
-  <button data-k="izquierda" data-rep>Atrás</button>
-  <button data-k="pantalla">Pantalla (F)</button>
-  <button data-k="derecha" data-rep>Adelante</button>
- </div>
- <div class="fila modo">
-  <button id="modoRaton" aria-pressed="true">Ratón</button>
-  <button id="modoFlechas" aria-pressed="false">Flechas</button>
- </div>
- <div id="flechas" hidden>
-  <button data-k="volver">Volver</button>
+ <div id="flechas" class="zona"><div class="cruz">
   <button data-d="arriba" data-rep aria-label="Subir"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 15l7-7 7 7"/></svg></button>
-  <button data-k="escape">Salir</button>
-  <button data-d="izquierda" data-rep aria-label="Izquierda"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
-  <button class="ok" data-b="izquierdo">OK</button>
-  <button data-d="derecha" data-rep aria-label="Derecha"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
-  <span></span>
   <button data-d="abajo" data-rep aria-label="Bajar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9l7 7 7-7"/></svg></button>
-  <span></span>
+  <button data-d="izquierda" data-rep aria-label="Izquierda"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+  <button data-d="derecha" data-rep aria-label="Derecha"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+  <button class="ok" data-b="izquierdo">OK</button>
+ </div></div>
+ <div id="raton" class="zona">
+  <div id="panel">Desliza para mover el ratón y toca para hacer clic. Con dos dedos, desplazas.</div>
+  <div class="fila">
+   <button data-b="izquierdo">Clic</button>
+   <button data-b="derecho">Clic derecho</button>
+  </div>
  </div>
- <div id="panel">Desliza para mover el ratón. Toca para hacer clic. Con dos dedos, desplazas.</div>
- <div class="fila" id="clics">
-  <button data-b="izquierdo">Clic</button>
-  <button data-b="derecho">Clic derecho</button>
- </div>
- <div class="fila">
-  <button data-k="espacio">Espacio</button>
-  <button data-k="escape">Esc</button>
-  <button data-k="borrar" data-rep>Borrar</button>
-  <button data-k="intro">Intro</button>
- </div>
- <div class="fila">
+ <div id="teclado" class="zona">
   <input id="texto" aria-label="Texto para escribir en el PC" placeholder="Escribir en el PC" autocomplete="off">
-  <button id="mandar" style="min-height:52px">Enviar</button>
+  <div class="fila"><button id="mandar">Enviar texto</button><button data-k="intro">Intro</button></div>
+  <div class="fila"><button data-k="espacio">Espacio</button><button data-k="borrar" data-rep>Borrar</button></div>
  </div>
-</main>
+ <div class="fila">
+  <button data-k="volver">Volver</button>
+  <button data-k="pantalla">Pantalla (F)</button>
+  <button data-k="escape">Salir</button>
+ </div>
+ <div class="fila repro">
+  <button data-k="izquierda" data-rep aria-label="Atrasar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6l-6 6 6 6M19 6l-6 6 6 6"/></svg></button>
+  <button class="pausa" data-k="pausa" aria-label="Pausa o seguir"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6.500v11l7.500-5.500zM16 7v10M20 7v10"/></svg></button>
+  <button data-k="derecha" data-rep aria-label="Adelantar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6l6 6-6 6M5 6l6 6-6 6"/></svg></button>
+ </div>
+ <div class="fila volumen">
+  <button data-k="bajar" data-rep aria-label="Bajar volumen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.500 9.500zM16 12h5"/></svg></button>
+  <button data-k="silencio" aria-label="Silencio"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.500 9.500zM16.500 9.500l5 5M21.500 9.500l-5 5"/></svg></button>
+  <button data-k="subir" data-rep aria-label="Subir volumen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.500 9.500zM16 12h6M19 9v6"/></svg></button>
+ </div>
+</div></main>
 <script>
 const $ = id => document.getElementById(id);
 let pin = ''; try { pin = localStorage.getItem('pin') || ''; } catch (e) {}
@@ -607,14 +644,16 @@ document.querySelectorAll('[data-k],[data-d]').forEach(b => {
 document.querySelectorAll('[data-w]').forEach(b => b.onclick = () => mandar({t: 'web', w: b.dataset.w}));
 document.querySelectorAll('[data-b]').forEach(b => b.onclick = () => mandar({t: 'clic', b: b.dataset.b}));
 
-function modo(flechas) {
-  $('flechas').hidden = !flechas; $('panel').hidden = $('clics').hidden = flechas;
-  $('modoFlechas').setAttribute('aria-pressed', flechas); $('modoRaton').setAttribute('aria-pressed', !flechas);
-  try { localStorage.setItem('modo', flechas ? 'flechas' : 'raton'); } catch (e) {}
+const zonas = ['flechas', 'raton', 'teclado'];
+function modo(m) {
+  if (!zonas.includes(m)) m = 'flechas';
+  zonas.forEach(z => $(z).hidden = z !== m);
+  document.querySelectorAll('[data-m]').forEach(b => b.setAttribute('aria-pressed', b.dataset.m === m));
+  try { localStorage.setItem('modo', m); } catch (e) {}
 }
-$('modoRaton').onclick = () => modo(false);
-$('modoFlechas').onclick = () => modo(true);
-try { modo(localStorage.getItem('modo') === 'flechas'); } catch (e) {}
+document.querySelectorAll('[data-m]').forEach(b => b.onclick = () => modo(b.dataset.m));
+let guardado = ''; try { guardado = localStorage.getItem('modo'); } catch (e) {}
+modo(guardado);
 
 const dedos = new Map(); let inicio = 0, recorrido = 0, maximo = 0;
 const panel = $('panel');
