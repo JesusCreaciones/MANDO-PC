@@ -23,6 +23,8 @@ u = ctypes.WinDLL("user32"); u.FindWindowW.restype = ctypes.c_void_p; u.FindWind
 act = lambda: m.USER.GetForegroundWindow(); jh = u.FindWindowW(None, "JUEGO"); oh = u.FindWindowW(None, "OTRA"); print("juego", jh, "otra", oh, "activa", act())
 print(m.volver_al_juego()); time.sleep(1); ver("vuelve al juego", lambda: act() == jh)
 m.USER.ShowWindow(jh, 6); time.sleep(1); m.volver_al_juego(); time.sleep(1); ver("vuelve aunque este minimizado", lambda: act() == jh and not m.USER.IsIconic(jh))
+ver("con un juego delante no se mueve", lambda: "juego" in (m.cambiar_pantalla() or {}).get("aviso", ""))
+m.traer(oh); time.sleep(1); ver("con otra ventana si", lambda: act() == oh and m.cambiar_pantalla() is None)
 j.kill(); o.kill(); time.sleep(1); ver("sin juegos avisa", lambda: "ningún" in m.volver_al_juego()["aviso"])
 m.cambiar_pantalla(); print("cambiar pantalla enviado")
 q = subprocess.Popen([str(m.programa()), "mando.pyw"]); time.sleep(6)

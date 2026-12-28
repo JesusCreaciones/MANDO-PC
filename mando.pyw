@@ -22,7 +22,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = 8  # sube este numero en cada cambio: solo se instala una version mayor
+VERSION = 9  # sube este numero en cada cambio: solo se instala una version mayor
 ORIGEN = "https://raw.githubusercontent.com/JesusCreaciones/mando-pc/main/mando.pyw"
 CADA = 120  # segundos entre comprobaciones
 PUERTO = 8765
@@ -157,10 +157,13 @@ def saltar(direccion):
 
 
 def cambiar_pantalla():
-    """Windows + Mayusculas + Derecha: pasa la ventana al otro monitor."""
+    """Windows + Mayusculas + Derecha: pasa la ventana al otro monitor. Los juegos no se mueven."""
+    if ES_WINDOWS and es_juego(ruta_de(USER.GetForegroundWindow()), carpetas_de_juegos()):
+        return {"aviso": "Estás en un juego: no lo muevo"}
     teclas = ((0x5B, 1), (0x10, 0), (0x27, 1))
     enviar([evento_tecla(vk, 0, ext) for vk, ext in teclas]
            + [evento_tecla(vk, 0, ext | 2) for vk, ext in reversed(teclas)])
+    return None
 
 
 # ---------- Webs y Spotify ----------
@@ -223,10 +226,13 @@ def ruta_de(ventana):
         KERNEL.CloseHandle(proceso)
 
 
+def es_juego(ruta, carpetas):
+    return ruta.rsplit("\\", 1)[-1] not in NO_JUEGOS and any(c in ruta for c in carpetas)
+
+
 def elegir_juego(ventanas, actual, carpetas):
     """ventanas: [(id, ruta)], de la mas reciente a la mas antigua."""
-    juegos = [(v, r) for v, r in ventanas
-              if r.rsplit("\\", 1)[-1] not in NO_JUEGOS and any(c in r for c in carpetas)]
+    juegos = [(v, r) for v, r in ventanas if es_juego(r, carpetas)]
     juegos.sort(key=lambda j: not j[1].endswith("\\" + PREFERIDO))  # Rocket League, el primero
     ids = [v for v, _ in juegos]
     if not ids:
@@ -386,7 +392,7 @@ def ejecutar(orden):
     elif tipo == "juego":
         return volver_al_juego()
     elif tipo == "monitor":
-        cambiar_pantalla()
+        return cambiar_pantalla()
     elif tipo == "volumen":
         nivel, mudo = volumen(int(orden["v"]))
         return {"vol": nivel, "mudo": mudo}
