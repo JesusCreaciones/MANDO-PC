@@ -1,0 +1,13 @@
+name: prueba
+on: {push: {branches: [prueba-windows]}}
+permissions: {contents: read}
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.x"}
+      - run: python -X faulthandler prueba_windows.py
+        env: {PYTHONIOENCODING: utf-8}
