@@ -661,144 +661,69 @@ if (pin) { ver(true); pedir({t: 'hola'}).then(mostrar); } else ver(false);
 </script></body></html>
 """
 
-# ---------- Icono junto al reloj ----------
-
-class Bandeja(threading.Thread):
-    """Icono de la bandeja de Windows: clic para abrir, clic derecho para el menu."""
-
-    def __init__(self, al_abrir, al_apagar):
-        super().__init__(daemon=True)
-        self.al_abrir, self.al_apagar = al_abrir, al_apagar
-        self.ventana = None
-        self.lista = threading.Event()
-        self.visible = False
-
-    def run(self):
-        try:
-            self._bucle()
-        except (OSError, AttributeError, ValueError, ctypes.ArgumentError):
-            pass  # sin icono, el mando funciona igual
-        finally:
-            self.lista.set()
-
-    def cerrar(self):
-        if self.ventana:
-            self.user32.PostMessageW(self.ventana, 0x0010, 0, 0)  # WM_CLOSE
-            self.join(3)
-
-    def _bucle(self):
-        from ctypes import wintypes as w
-        P = ctypes.c_void_p
-        LRESULT = ctypes.c_ssize_t
-        PROC = ctypes.WINFUNCTYPE(LRESULT, P, w.UINT, w.WPARAM, w.LPARAM)
-
-        class CLASE(ctypes.Structure):
-            _fields_ = [("style", w.UINT), ("proc", PROC), ("a", ctypes.c_int),
-                        ("b", ctypes.c_int), ("instancia", P), ("icono", P), ("cursor", P),
-                        ("fondo", P), ("menu", w.LPCWSTR), ("nombre", w.LPCWSTR)]
-
-        class AVISO(ctypes.Structure):
-            _fields_ = [("tam", w.DWORD), ("ventana", P), ("id", w.UINT), ("flags", w.UINT),
-                        ("mensaje", w.UINT), ("icono", P), ("texto", w.WCHAR * 128),
-                        ("estado", w.DWORD), ("mascara", w.DWORD), ("info", w.WCHAR * 256),
-                        ("version", w.UINT), ("titulo", w.WCHAR * 64), ("infoflags", w.DWORD),
-                        ("guid", ctypes.c_byte * 16), ("globo", P)]
-
-        # Copias propias de las DLL, para no cambiar los tipos en el resto del programa
-        u = self.user32 = ctypes.WinDLL("user32", use_last_error=True)
-        shell = ctypes.WinDLL("shell32", use_last_error=True)
-        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-
-        def tipos(funcion, resultado, *argumentos):
-            funcion.restype, funcion.argtypes = resultado, argumentos
-        I = ctypes.c_int
-        tipos(kernel.GetModuleHandleW, P, w.LPCWSTR)
-        tipos(u.DefWindowProcW, LRESULT, P, w.UINT, w.WPARAM, w.LPARAM)
-        tipos(u.RegisterClassW, w.ATOM, P)
-        tipos(u.CreateWindowExW, P, w.DWORD, w.LPCWSTR, w.LPCWSTR, w.DWORD, I, I, I, I, P, P, P, P)
-        tipos(u.PostMessageW, w.BOOL, P, w.UINT, w.WPARAM, w.LPARAM)
-        tipos(u.GetMessageW, I, P, P, w.UINT, w.UINT)
-        tipos(u.DispatchMessageW, LRESULT, P)
-        tipos(u.DestroyWindow, w.BOOL, P)
-        tipos(u.CreateIconFromResourceEx, P, w.LPCSTR, w.DWORD, w.BOOL, w.DWORD, I, I, w.UINT)
-        tipos(u.CreatePopupMenu, P)
-        tipos(u.AppendMenuW, w.BOOL, P, w.UINT, ctypes.c_size_t, w.LPCWSTR)
-        tipos(u.TrackPopupMenu, I, P, w.UINT, I, I, I, P, P)
-        tipos(u.DestroyMenu, w.BOOL, P)
-        tipos(u.SetForegroundWindow, w.BOOL, P)
-        tipos(u.GetCursorPos, w.BOOL, P)
-        tipos(u.RegisterWindowMessageW, w.UINT, w.LPCWSTR)
-        tipos(shell.Shell_NotifyIconW, w.BOOL, w.DWORD, P)
-
-        PROPIO = 0x8001
-        renacida = u.RegisterWindowMessageW("TaskbarCreated")  # el Explorador se ha reiniciado
-        aviso = AVISO()
-
-        def poner():
-            for _ in range(30):  # al encender el PC, la barra puede tardar en estar lista
-                if shell.Shell_NotifyIconW(0, ctypes.byref(aviso)):
-                    self.visible = True
-                    return
-                time.sleep(1)
-
-        def menu(ventana):
-            m = u.CreatePopupMenu()
-            u.AppendMenuW(m, 0, 1, "Abrir Mando PC")
-            u.AppendMenuW(m, 0, 2, "Apagar el mando")
-            punto = w.POINT()
-            u.GetCursorPos(ctypes.byref(punto))
-            u.SetForegroundWindow(ventana)  # para que el menu se cierre al pulsar fuera
-            elegido = u.TrackPopupMenu(m, 0x0100 | 0x0020, punto.x, punto.y, 0, ventana, None)
-            u.PostMessageW(ventana, 0, 0, 0)
-            u.DestroyMenu(m)
-            if elegido == 1:
-                self.al_abrir()
-            elif elegido == 2:
-                self.al_apagar()
-
-        def proceso(ventana, mensaje, wp, lp):
-            if mensaje == PROPIO:
-                if lp == 0x0202:  # clic izquierdo
-                    self.al_abrir()
-                elif lp == 0x0205:  # clic derecho
-                    menu(ventana)
-                return 0
-            if mensaje == renacida:
-                poner()
-                return 0
-            if mensaje == 0x0010:  # WM_CLOSE
-                shell.Shell_NotifyIconW(2, ctypes.byref(aviso))
-                u.DestroyWindow(ventana)
-                return 0
-            if mensaje == 0x0002:  # WM_DESTROY
-                u.PostQuitMessage(0)
-                return 0
-            return u.DefWindowProcW(ventana, mensaje, wp, lp)
-
-        self.proceso = PROC(proceso)  # hay que guardarlo mientras viva la ventana
-        instancia = kernel.GetModuleHandleW(None)
-        clase = CLASE(proc=self.proceso, instancia=instancia, nombre="MandoPCBandeja")
-        if not u.RegisterClassW(ctypes.byref(clase)):
-            raise ctypes.WinError(ctypes.get_last_error())
-        ventana = u.CreateWindowExW(0, "MandoPCBandeja", "MandoPCBandeja", 0, 0, 0, 0, 0,
-                                    None, None, instancia, None)
-        if not ventana:
-            raise ctypes.WinError(ctypes.get_last_error())
-        png = base64.b64decode(ICONO_32)
-        aviso.tam = ctypes.sizeof(AVISO)
-        aviso.ventana, aviso.id = ventana, 1
-        aviso.flags, aviso.mensaje = 1 | 2 | 4, PROPIO
-        aviso.icono = u.CreateIconFromResourceEx(png, len(png), True, 0x00030000, 32, 32, 0)
-        aviso.texto = "Mando PC"
-        self.ventana = ventana
-        poner()
-        self.lista.set()
-        mensaje = w.MSG()
-        while u.GetMessageW(ctypes.byref(mensaje), None, 0, 0) > 0:
-            u.DispatchMessageW(ctypes.byref(mensaje))
-
-
 # ---------- Ventana del PC ----------
+
+
+ID_APP = "JesusCreaciones.MandoPC"
+
+
+def programa():
+    return Path(sys.executable).with_name("pythonw.exe")
+
+
+def guardar_ico():
+    """Escribe el icono en un archivo .ico, que es lo que Windows usa al anclar."""
+    imagenes = [(lado, base64.b64decode(datos)) for lado, datos in ((32, ICONO_32), (64, ICONO_64))]
+    cabecera = (0).to_bytes(2, "little") + (1).to_bytes(2, "little") + len(imagenes).to_bytes(2, "little")
+    posicion = 6 + 16 * len(imagenes)
+    for lado, png in imagenes:
+        cabecera += (bytes([lado, lado, 0, 0]) + (1).to_bytes(2, "little") + (32).to_bytes(2, "little")
+                     + len(png).to_bytes(4, "little") + posicion.to_bytes(4, "little"))
+        posicion += len(png)
+    CARPETA.mkdir(parents=True, exist_ok=True)
+    ruta = CARPETA / "mando.ico"
+    ruta.write_bytes(cabecera + b"".join(png for _, png in imagenes))
+    return ruta
+
+
+class GUID(ctypes.Structure):
+    _fields_ = [("a", ctypes.c_uint32), ("b", ctypes.c_uint16), ("c", ctypes.c_uint16),
+                ("d", ctypes.c_ubyte * 8)]
+
+
+class CLAVE(ctypes.Structure):
+    _fields_ = [("grupo", GUID), ("numero", ctypes.c_uint32)]
+
+
+class VALOR(ctypes.Structure):  # PROPVARIANT con un texto dentro
+    _fields_ = [("tipo", ctypes.c_uint16), ("r", ctypes.c_uint16 * 3),
+                ("texto", ctypes.c_wchar_p), ("resto", ctypes.c_void_p)]
+
+
+def preparar_anclaje(ventana):
+    """Al anclar la ventana a la barra de tareas, que salga Mando PC y no Python."""
+    propiedades = {
+        5: ID_APP,
+        2: f'"{programa()}" "{Path(__file__).resolve()}"',
+        3: f"{guardar_ico()},0",
+        4: "Mando PC",
+    }
+    P = ctypes.c_void_p
+    ctypes.OleDLL("ole32").CoInitialize(None)
+    iid = GUID(0x886D8EEB, 0x8CF2, 0x4446, (ctypes.c_ubyte * 8)(0x8D, 0x02, 0xCD, 0xBA, 0x1D, 0xBD, 0xCF, 0x99))
+    grupo = GUID(0x9F4C2855, 0x9F79, 0x4B39, (ctypes.c_ubyte * 8)(0xA8, 0xD0, 0xE1, 0xD4, 0x2D, 0xE1, 0xD5, 0xF3))
+    abrir = ctypes.OleDLL("shell32").SHGetPropertyStoreForWindow
+    abrir.argtypes = [P, P, P]
+    almacen = P()
+    abrir(ventana, ctypes.byref(iid), ctypes.byref(almacen))
+    tabla = ctypes.cast(ctypes.cast(almacen, ctypes.POINTER(P))[0], ctypes.POINTER(P))
+    try:
+        poner = ctypes.WINFUNCTYPE(ctypes.HRESULT, P, P, P)(tabla[6])
+        for numero, texto in propiedades.items():
+            poner(almacen, ctypes.byref(CLAVE(grupo, numero)), ctypes.byref(VALOR(31, texto=texto)))
+        ctypes.WINFUNCTYPE(ctypes.HRESULT, P)(tabla[7])(almacen)
+    finally:
+        ctypes.WINFUNCTYPE(ctypes.c_ulong, P)(tabla[2])(almacen)
 
 
 def ruta_arranque():
@@ -809,9 +734,8 @@ def ruta_arranque():
 def cambiar_arranque(activar):
     ruta = ruta_arranque()
     if activar:
-        exe = Path(sys.executable).with_name("pythonw.exe")
         # En un .bat, % se escribe doble
-        orden = f'start "" "{exe}" "{Path(__file__).resolve()}" --oculto'.replace("%", "%%")
+        orden = f'start "" "{programa()}" "{Path(__file__).resolve()}" --oculto'.replace("%", "%%")
         ruta.write_bytes(f"@echo off\r\nchcp 65001 >nul\r\n{orden}\r\n".encode("utf-8"))
     else:
         ruta.unlink(missing_ok=True)
@@ -824,7 +748,7 @@ def main():
     if ES_WINDOWS:
         try:  # sin esto, la barra de tareas muestra el icono de Python
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
-                ctypes.c_wchar_p("JesusCreaciones.MandoPC"))
+                ctypes.c_wchar_p(ID_APP))
         except (AttributeError, OSError):
             pass
     ventana = tk.Tk()
@@ -879,20 +803,20 @@ def main():
         tk.Checkbutton(marco, text="Abrir al encender el PC", variable=activo,
                        command=al_cambiar, font=("Segoe UI", 10)).pack()
     tk.Label(marco, text="Puedes cerrar esta ventana: el mando sigue en segundo plano.\n"
-             "Para volver a verla, pulsa el icono del mando junto al reloj\n"
-             "(en la flechita ^) o abre otra vez mando.pyw.",
+             "Para volver a verla, abre otra vez mando.pyw.",
              font=("Segoe UI", 9)).pack(pady=(8, 8))
     tk.Button(marco, text="Apagar el mando", command=ventana.destroy, font=("Segoe UI", 10)).pack()
     ventana.protocol("WM_DELETE_WINDOW", ventana.withdraw)
+    if ES_WINDOWS:
+        try:
+            ventana.update_idletasks()
+            preparar_anclaje(int(ventana.wm_frame(), 16))
+        except (OSError, AttributeError, ValueError, ctypes.ArgumentError):
+            pass  # solo afecta a como se ve al anclarlo
     if "--minimizado" in sys.argv:
         ventana.iconify()
     elif "--oculto" not in sys.argv:
         ventana.deiconify()
-    apagar = threading.Event()
-    bandeja = None
-    if ES_WINDOWS:
-        bandeja = Bandeja(servidor.mostrar.set, apagar.set)
-        bandeja.start()
     listo = threading.Event()
     threading.Thread(target=vigilar, args=(listo,), daemon=True).start()
     estado = []
@@ -903,9 +827,6 @@ def main():
                           .get(ventana.state(), []))
             ventana.destroy()
             return
-        if apagar.is_set():
-            ventana.destroy()
-            return
         if servidor.mostrar.is_set():
             servidor.mostrar.clear()
             ventana.deiconify()
@@ -914,8 +835,6 @@ def main():
         ventana.after(300, mirar_actualizacion)
     mirar_actualizacion()
     ventana.mainloop()
-    if bandeja:
-        bandeja.cerrar()
     servidor.shutdown()
     servidor.server_close()
     if listo.is_set():

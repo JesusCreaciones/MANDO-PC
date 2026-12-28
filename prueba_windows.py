@@ -1,44 +1,27 @@
-import ctypes, importlib.machinery as im, importlib.util as iu, os, subprocess, sys, threading, time, urllib.request
-from pathlib import Path
-print(sys.version)
+import ctypes, importlib.machinery as im, importlib.util as iu, os, subprocess, sys, time
 l = im.SourceFileLoader("m", "mando.pyw"); m = iu.module_from_spec(iu.spec_from_loader("m", l)); l.exec_module(m)
-m.comprobar(); print("comprobar ok")
-mal = []
+m.comprobar(); print("comprobar ok"); mal = []
 def ver(n, v):
     print(("ok   " if v else "MAL  ") + n)
     if not v: mal.append(n)
-# Icono: sin tapar los errores
-fallo = []
-class B(m.Bandeja):
-    def run(self):
-        try: self._bucle()
-        except BaseException as e: fallo.append(repr(e))
-        finally: self.lista.set()
-abrir, apagar = threading.Event(), threading.Event()
-b = B(abrir.set, apagar.set); b.start(); b.lista.wait(45)
-print("fallo:", fallo); ver("icono puesto", b.visible and not fallo)
-if b.ventana:
-    b.user32.PostMessageW(b.ventana, 0x8001, 1, 0x0202); ver("clic abre", abrir.wait(3))
-    b.cerrar(); ver("cierra limpio", not b.is_alive())
-# Programa completo
-u = ctypes.WinDLL("user32"); u.FindWindowW.restype = ctypes.c_void_p
-u.FindWindowW.argtypes = [ctypes.c_wchar_p] * 2
-u.IsWindowVisible.argtypes = [ctypes.c_void_p]
-u.PostMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_ssize_t]
-Path("copia.pyw").write_text(Path("mando.pyw").read_text("utf-8").replace("https://raw.", "https://nada.invalid/"), "utf-8")
-exe = Path(sys.executable).with_name("pythonw.exe")
-p = subprocess.Popen([str(exe), "copia.pyw"]); time.sleep(6)
-vis = lambda: bool((h := u.FindWindowW("TkTopLevel", "Mando PC")) and u.IsWindowVisible(h))
-ver("ventana visible", vis())
-u.PostMessageW(u.FindWindowW("TkTopLevel", "Mando PC"), 0x0010, 0, 0); time.sleep(1.5)
-ver("X la oculta y sigue vivo", not vis() and p.poll() is None)
-bd = u.FindWindowW("MandoPCBandeja", None); ver("icono sigue", bool(bd))
-if bd: u.PostMessageW(bd, 0x8001, 1, 0x0202); time.sleep(1.5); ver("clic en el icono la reabre", vis())
-import json
-pin = json.loads(m.CONFIG.read_text("utf-8"))["pin"]
-def orden(o):
-    r = urllib.request.Request("http://127.0.0.1:8765/orden", json.dumps(o).encode(), {"X-Pin": pin}); return urllib.request.urlopen(r, timeout=5).status
-ver("volumen, salto y raton", all(orden(o) == 200 for o in [{"t":"tecla","k":"subir"},{"t":"salto","d":"derecha"},{"t":"mover","x":5,"y":5}]))
-p.kill()
-m.ruta_arranque().parent.mkdir(parents=True, exist_ok=True); m.cambiar_arranque(True); print(m.ruta_arranque().read_text("utf-8")); m.cambiar_arranque(False)
-print("RESULTADO", mal or "todo bien"); os._exit(1 if mal else 0)
+P = ctypes.c_void_p
+def leer(h):
+    ctypes.OleDLL("ole32").CoInitialize(None)
+    B = ctypes.c_ubyte * 8
+    iid = m.GUID(0x886D8EEB, 0x8CF2, 0x4446, B(0x8D,2,0xCD,0xBA,0x1D,0xBD,0xCF,0x99)); g = m.GUID(0x9F4C2855, 0x9F79, 0x4B39, B(0xA8,0xD0,0xE1,0xD4,0x2D,0xE1,0xD5,0xF3))
+    f = ctypes.OleDLL("shell32").SHGetPropertyStoreForWindow; f.argtypes = [P]*3; a = P(); f(h, ctypes.byref(iid), ctypes.byref(a))
+    t = ctypes.cast(ctypes.cast(a, ctypes.POINTER(P))[0], ctypes.POINTER(P)); r = {}
+    for n in (2, 3, 4, 5):
+        v = m.VALOR(); ctypes.WINFUNCTYPE(ctypes.HRESULT, P, P, P)(t[5])(a, ctypes.byref(m.CLAVE(g, n)), ctypes.byref(v)); r[n] = v.texto if v.tipo == 31 else None
+    return r
+u = ctypes.WinDLL("user32"); u.FindWindowW.restype = P; u.FindWindowW.argtypes = [ctypes.c_wchar_p]*2
+u.IsWindowVisible.argtypes = [P]; u.PostMessageW.argtypes = [P, ctypes.c_uint, ctypes.c_size_t, ctypes.c_ssize_t]
+ven = lambda: u.FindWindowW("TkTopLevel", "Mando PC"); vis = lambda: bool(ven() and u.IsWindowVisible(ven()))
+p = subprocess.Popen([str(m.programa()), "mando.pyw"]); time.sleep(6)
+ver("ventana visible", vis()); d = leer(ven()); print(d)
+ver("propiedades", d[4] == "Mando PC" and d[5] == m.ID_APP and "mando.pyw" in (d[2] or "") and "mando.ico" in (d[3] or ""))
+ico = P(); n = ctypes.WinDLL("shell32").ExtractIconExW(str(m.CARPETA / "mando.ico"), 0, ctypes.byref(ico), None, 1); ver("icono valido", n >= 1 and bool(ico.value))
+u.PostMessageW(ven(), 0x10, 0, 0); time.sleep(1.5); ver("X la oculta", not vis() and p.poll() is None)
+subprocess.run(d[2], timeout=20); time.sleep(1.5); ver("el comando del anclaje la reabre", vis())
+d = leer(ven()); ver("propiedades tras reabrir", d[4] == "Mando PC")
+p.kill(); print("RESULTADO", mal or "todo bien", flush=True); os._exit(1 if mal else 0)
