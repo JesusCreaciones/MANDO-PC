@@ -20,7 +20,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = 5  # sube este numero en cada cambio: solo se instala una version mayor
+VERSION = 6  # sube este numero en cada cambio: solo se instala una version mayor
 ORIGEN = "https://raw.githubusercontent.com/JesusCreaciones/mando-pc/main/mando.pyw"
 CADA = 120  # segundos entre comprobaciones
 PUERTO = 8765
@@ -664,6 +664,68 @@ if (pin) { ver(true); pedir({t: 'hola'}).then(mostrar); } else ver(false);
 # ---------- Ventana del PC ----------
 
 
+ID_APP = "JesusCreaciones.MandoPC"
+
+
+def programa():
+    return Path(sys.executable).with_name("pythonw.exe")
+
+
+def guardar_ico():
+    """Escribe el icono en un archivo .ico, que es lo que Windows usa al anclar."""
+    imagenes = [(lado, base64.b64decode(datos)) for lado, datos in ((32, ICONO_32), (64, ICONO_64))]
+    cabecera = (0).to_bytes(2, "little") + (1).to_bytes(2, "little") + len(imagenes).to_bytes(2, "little")
+    posicion = 6 + 16 * len(imagenes)
+    for lado, png in imagenes:
+        cabecera += (bytes([lado, lado, 0, 0]) + (1).to_bytes(2, "little") + (32).to_bytes(2, "little")
+                     + len(png).to_bytes(4, "little") + posicion.to_bytes(4, "little"))
+        posicion += len(png)
+    CARPETA.mkdir(parents=True, exist_ok=True)
+    ruta = CARPETA / "mando.ico"
+    ruta.write_bytes(cabecera + b"".join(png for _, png in imagenes))
+    return ruta
+
+
+class GUID(ctypes.Structure):
+    _fields_ = [("a", ctypes.c_uint32), ("b", ctypes.c_uint16), ("c", ctypes.c_uint16),
+                ("d", ctypes.c_ubyte * 8)]
+
+
+class CLAVE(ctypes.Structure):
+    _fields_ = [("grupo", GUID), ("numero", ctypes.c_uint32)]
+
+
+class VALOR(ctypes.Structure):  # PROPVARIANT con un texto dentro
+    _fields_ = [("tipo", ctypes.c_uint16), ("r", ctypes.c_uint16 * 3),
+                ("texto", ctypes.c_wchar_p), ("resto", ctypes.c_void_p)]
+
+
+def preparar_anclaje(ventana):
+    """Al anclar la ventana a la barra de tareas, que salga Mando PC y no Python."""
+    propiedades = {
+        5: ID_APP,
+        2: f'"{programa()}" "{Path(__file__).resolve()}"',
+        3: f"{guardar_ico()},0",
+        4: "Mando PC",
+    }
+    P = ctypes.c_void_p
+    ctypes.OleDLL("ole32").CoInitialize(None)
+    iid = GUID(0x886D8EEB, 0x8CF2, 0x4446, (ctypes.c_ubyte * 8)(0x8D, 0x02, 0xCD, 0xBA, 0x1D, 0xBD, 0xCF, 0x99))
+    grupo = GUID(0x9F4C2855, 0x9F79, 0x4B39, (ctypes.c_ubyte * 8)(0xA8, 0xD0, 0xE1, 0xD4, 0x2D, 0xE1, 0xD5, 0xF3))
+    abrir = ctypes.OleDLL("shell32").SHGetPropertyStoreForWindow
+    abrir.argtypes = [P, P, P]
+    almacen = P()
+    abrir(ventana, ctypes.byref(iid), ctypes.byref(almacen))
+    tabla = ctypes.cast(ctypes.cast(almacen, ctypes.POINTER(P))[0], ctypes.POINTER(P))
+    try:
+        poner = ctypes.WINFUNCTYPE(ctypes.HRESULT, P, P, P)(tabla[6])
+        for numero, texto in propiedades.items():
+            poner(almacen, ctypes.byref(CLAVE(grupo, numero)), ctypes.byref(VALOR(31, texto=texto)))
+        ctypes.WINFUNCTYPE(ctypes.HRESULT, P)(tabla[7])(almacen)
+    finally:
+        ctypes.WINFUNCTYPE(ctypes.c_ulong, P)(tabla[2])(almacen)
+
+
 def ruta_arranque():
     return (Path(os.environ.get("APPDATA", "")) / "Microsoft/Windows/Start Menu/Programs/Startup"
             / "MandoPC.bat")
@@ -672,9 +734,8 @@ def ruta_arranque():
 def cambiar_arranque(activar):
     ruta = ruta_arranque()
     if activar:
-        exe = Path(sys.executable).with_name("pythonw.exe")
         # En un .bat, % se escribe doble
-        orden = f'start "" "{exe}" "{Path(__file__).resolve()}" --oculto'.replace("%", "%%")
+        orden = f'start "" "{programa()}" "{Path(__file__).resolve()}" --oculto'.replace("%", "%%")
         ruta.write_bytes(f"@echo off\r\nchcp 65001 >nul\r\n{orden}\r\n".encode("utf-8"))
     else:
         ruta.unlink(missing_ok=True)
@@ -687,7 +748,7 @@ def main():
     if ES_WINDOWS:
         try:  # sin esto, la barra de tareas muestra el icono de Python
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
-                ctypes.c_wchar_p("JesusCreaciones.MandoPC"))
+                ctypes.c_wchar_p(ID_APP))
         except (AttributeError, OSError):
             pass
     ventana = tk.Tk()
@@ -746,6 +807,12 @@ def main():
              font=("Segoe UI", 9)).pack(pady=(8, 8))
     tk.Button(marco, text="Apagar el mando", command=ventana.destroy, font=("Segoe UI", 10)).pack()
     ventana.protocol("WM_DELETE_WINDOW", ventana.withdraw)
+    if ES_WINDOWS:
+        try:
+            ventana.update_idletasks()
+            preparar_anclaje(int(ventana.wm_frame(), 16))
+        except (OSError, AttributeError, ValueError, ctypes.ArgumentError):
+            pass  # solo afecta a como se ve al anclarlo
     if "--minimizado" in sys.argv:
         ventana.iconify()
     elif "--oculto" not in sys.argv:
