@@ -20,7 +20,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = 4  # sube este numero en cada cambio: solo se instala una version mayor
+VERSION = 5  # sube este numero en cada cambio: solo se instala una version mayor
 ORIGEN = "https://raw.githubusercontent.com/JesusCreaciones/mando-pc/main/mando.pyw"
 CADA = 120  # segundos entre comprobaciones
 PUERTO = 8765
@@ -201,6 +201,7 @@ class Servidor(ThreadingHTTPServer):
     # En Windows, reutilizar la direccion dejaria abrir dos copias a la vez
     allow_reuse_address = not ES_WINDOWS
     pin = ""
+    mostrar = threading.Event()  # pide volver a ensenar la ventana
 
 
 class Peticion(BaseHTTPRequestHandler):
@@ -241,6 +242,10 @@ class Peticion(BaseHTTPRequestHandler):
             self.close_connection = True
             return self.responder(400)
         cuerpo = self.rfile.read(largo)
+        if self.path == "/mostrar" and self.client_address[0] == "127.0.0.1" \
+                and self.headers.get("X-Mando"):
+            self.server.mostrar.set()
+            return self.responder(200)
         if self.path != "/orden":
             return self.responder(404)
         estado = comprobar_pin(self.client_address[0],
@@ -252,6 +257,18 @@ class Peticion(BaseHTTPRequestHandler):
         except (ValueError, KeyError, TypeError, OverflowError, OSError):
             return self.responder(400)
         self.responder(200)
+
+
+def mostrar_abierto():
+    """Si el mando ya esta en marcha, hace que ensene su ventana."""
+    peticion = urllib.request.Request(f"http://127.0.0.1:{PUERTO}/mostrar", data=b"",
+                                      headers={"X-Mando": "1"})
+    try:
+        abrir = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
+        with abrir(peticion, timeout=5) as respuesta:
+            return respuesta.status == 200
+    except OSError:
+        return False
 
 
 def ip_local():
@@ -657,7 +674,7 @@ def cambiar_arranque(activar):
     if activar:
         exe = Path(sys.executable).with_name("pythonw.exe")
         # En un .bat, % se escribe doble
-        orden = f'start "" "{exe}" "{Path(__file__).resolve()}" --minimizado'.replace("%", "%%")
+        orden = f'start "" "{exe}" "{Path(__file__).resolve()}" --oculto'.replace("%", "%%")
         ruta.write_bytes(f"@echo off\r\nchcp 65001 >nul\r\n{orden}\r\n".encode("utf-8"))
     else:
         ruta.unlink(missing_ok=True)
@@ -679,14 +696,15 @@ def main():
         ventana.iconphoto(True, *iconos)
     except tk.TclError:
         pass
+    ventana.withdraw()
     ventana.title("Mando PC")
     ventana.resizable(False, False)
     try:
         servidor = Servidor(("0.0.0.0", PUERTO), Peticion)
     except OSError:
-        ventana.withdraw()
-        messagebox.showerror("Mando PC", "Mando PC ya está abierto, u otro programa usa el puerto "
-                             f"{PUERTO}.")
+        if not mostrar_abierto():
+            messagebox.showerror("Mando PC", "Mando PC ya está abierto, u otro programa usa el "
+                                 f"puerto {PUERTO}.")
         return
     servidor.pin = cargar_pin()
     threading.Thread(target=servidor.serve_forever, daemon=True).start()
@@ -709,6 +727,11 @@ def main():
 
     if ES_WINDOWS:
         activo = tk.BooleanVar(value=ruta_arranque().exists())
+        if activo.get():
+            try:  # por si el archivo se ha movido o es de una version anterior
+                cambiar_arranque(True)
+            except OSError:
+                pass
 
         def al_cambiar():
             try:
@@ -718,28 +741,37 @@ def main():
                 messagebox.showerror("Mando PC", str(error))
         tk.Checkbutton(marco, text="Abrir al encender el PC", variable=activo,
                        command=al_cambiar, font=("Segoe UI", 10)).pack()
-    tk.Label(marco, text="Puedes minimizar esta ventana. Si la cierras, el mando se apaga.",
-             font=("Segoe UI", 9)).pack(pady=(8, 0))
+    tk.Label(marco, text="Puedes cerrar esta ventana: el mando sigue en segundo plano.\n"
+             "Para volver a verla, abre otra vez mando.pyw.",
+             font=("Segoe UI", 9)).pack(pady=(8, 8))
+    tk.Button(marco, text="Apagar el mando", command=ventana.destroy, font=("Segoe UI", 10)).pack()
+    ventana.protocol("WM_DELETE_WINDOW", ventana.withdraw)
     if "--minimizado" in sys.argv:
         ventana.iconify()
+    elif "--oculto" not in sys.argv:
+        ventana.deiconify()
     listo = threading.Event()
     threading.Thread(target=vigilar, args=(listo,), daemon=True).start()
-    minimizada = False
+    estado = []
 
     def mirar_actualizacion():
-        nonlocal minimizada
         if listo.is_set():
-            minimizada = ventana.state() == "iconic"
+            estado.extend({"iconic": ["--minimizado"], "withdrawn": ["--oculto"]}
+                          .get(ventana.state(), []))
             ventana.destroy()
-        else:
-            ventana.after(1000, mirar_actualizacion)
+            return
+        if servidor.mostrar.is_set():
+            servidor.mostrar.clear()
+            ventana.deiconify()
+            ventana.lift()
+            ventana.focus_force()
+        ventana.after(300, mirar_actualizacion)
     mirar_actualizacion()
     ventana.mainloop()
     servidor.shutdown()
     servidor.server_close()
     if listo.is_set():
-        subprocess.Popen([sys.executable, str(Path(__file__).resolve())]
-                         + (["--minimizado"] if minimizada else []))
+        subprocess.Popen([sys.executable, str(Path(__file__).resolve())] + estado)
 
 
 if __name__ == "__main__":
