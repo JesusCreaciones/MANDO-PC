@@ -22,7 +22,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = 8  # sube este numero en cada cambio: solo se instala una version mayor
+VERSION = 9  # sube este numero en cada cambio: solo se instala una version mayor
 ORIGEN = "https://raw.githubusercontent.com/JesusCreaciones/mando-pc/main/mando.pyw"
 CADA = 120  # segundos entre comprobaciones
 PUERTO = 8765
@@ -117,8 +117,10 @@ if ES_WINDOWS:
                GetMonitorInfoW=(I, P, P), GetCursorPos=(I, P), SetCursorPos=(I, I, I),
                EnumWindows=(I, AL_ENUMERAR, P), IsWindowVisible=(I, P), IsIconic=(I, P),
                ShowWindow=(I, P, I), SetForegroundWindow=(I, P), GetWindow=(P, P, U),
-               GetWindowThreadProcessId=(U, P, P), GetWindowTextLengthW=(I, P))
-    KERNEL = dll("kernel32", OpenProcess=(P, U, I, U), CloseHandle=(I, P),
+               GetWindowThreadProcessId=(U, P, P), GetWindowTextLengthW=(I, P),
+               GetWindowTextW=(I, P, ctypes.c_wchar_p, I), BringWindowToTop=(I, P),
+               SwitchToThisWindow=(None, P, I), AttachThreadInput=(I, U, U, I))
+    KERNEL = dll("kernel32", GetCurrentThreadId=(U,), OpenProcess=(P, U, I, U), CloseHandle=(I, P),
                  QueryFullProcessImageNameW=(I, P, U, ctypes.c_wchar_p, P))
 
 
@@ -157,24 +159,58 @@ def saltar(direccion):
 
 
 def cambiar_pantalla():
-    """Windows + Mayusculas + Derecha: pasa la ventana al otro monitor."""
+    """Windows + Mayusculas + Derecha: pasa la ventana al otro monitor. Los juegos no se mueven."""
+    if ES_WINDOWS and es_juego(ruta_de(USER.GetForegroundWindow()), carpetas_de_juegos()):
+        return {"aviso": "Estás en un juego: no lo muevo"}
     teclas = ((0x5B, 1), (0x10, 0), (0x27, 1))
     enviar([evento_tecla(vk, 0, ext) for vk, ext in teclas]
            + [evento_tecla(vk, 0, ext | 2) for vk, ext in reversed(teclas)])
+    return None
 
 
 # ---------- Webs y Spotify ----------
 
+NAVEGADORES = {"chrome.exe", "msedge.exe", "brave.exe", "firefox.exe", "opera.exe",
+               "applicationframehost.exe"}
+FIN_NAVEGADOR = re.compile(r"\s[-–—]\s(google chrome|brave|opera|mozilla firefox|"
+                           r"[^-–—]*microsoft\W*edge)\b.*$", re.I)
+TITULOS = {  # como se llama la ventana cuando ese servicio es la pestana que se ve
+    "netflix": r"^netflix\b|\bnetflix$", "youtube": r"\byoutube$",
+    "prime": r"\bprime video\b", "disney": r"\bdisney\+", "spotify": r"\bspotify\b",
+}
+
+
+def es_servicio(nombre, titulo, ruta):
+    programa_abierto = ruta.rsplit("\\", 1)[-1]
+    if nombre == "spotify" and programa_abierto == "spotify.exe":
+        return True  # su titulo es la cancion que suena
+    if programa_abierto not in NAVEGADORES:
+        return False
+    titulo = FIN_NAVEGADOR.sub("", titulo).strip()
+    if re.search(r"\b(google|bing)\b", titulo, re.I):  # una busqueda no es el servicio
+        return False
+    return bool(re.search(TITULOS[nombre], titulo, re.I))
+
+
 def abrir_web(nombre, busqueda=""):
-    """Abre un servicio de la lista, o busca algo en el."""
+    """Lleva a un servicio de la lista (si ya esta abierto, a su ventana) o busca algo en el."""
     portada, buscador = WEBS[nombre]
     texto = urllib.parse.quote(busqueda.strip()[:200], safe="")
     url = buscador + texto if texto else portada
     if not ES_WINDOWS:
         registro.append(url)
         return
+    abierta = next((v for v, ruta, titulo in ventanas_abiertas()
+                    if es_servicio(nombre, titulo, ruta)), None)
+    if abierta:
+        traer(abierta)
+        if not texto:
+            return
+        time.sleep(0.4)  # la busqueda se abre como pestana de la ventana que esta delante
     if nombre == "spotify":
         try:  # la aplicacion, si esta instalada
+            import winreg
+            winreg.CloseKey(winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, "spotify"))
             os.startfile("spotify:search:" + texto if texto else "spotify:")
             return
         except OSError:
@@ -183,7 +219,8 @@ def abrir_web(nombre, busqueda=""):
         chrome = Path(os.environ.get(variable, "")) / "Google/Chrome/Application/chrome.exe"
         if chrome.is_absolute() and chrome.exists():
             # Ventana nueva, para no tapar las pestanas que ya haya abiertas
-            subprocess.Popen([str(chrome), "--new-window", "--window-position=0,0", url])
+            nueva = [] if abierta else ["--new-window", "--window-position=0,0"]
+            subprocess.Popen([str(chrome), *nueva, url])
             return
     webbrowser.open(url)
 
@@ -223,10 +260,13 @@ def ruta_de(ventana):
         KERNEL.CloseHandle(proceso)
 
 
+def es_juego(ruta, carpetas):
+    return ruta.rsplit("\\", 1)[-1] not in NO_JUEGOS and any(c in ruta for c in carpetas)
+
+
 def elegir_juego(ventanas, actual, carpetas):
     """ventanas: [(id, ruta)], de la mas reciente a la mas antigua."""
-    juegos = [(v, r) for v, r in ventanas
-              if r.rsplit("\\", 1)[-1] not in NO_JUEGOS and any(c in r for c in carpetas)]
+    juegos = [(v, r) for v, r in ventanas if es_juego(r, carpetas)]
     juegos.sort(key=lambda j: not j[1].endswith("\\" + PREFERIDO))  # Rocket League, el primero
     ids = [v for v, _ in juegos]
     if not ids:
@@ -234,17 +274,26 @@ def elegir_juego(ventanas, actual, carpetas):
     return ids[(ids.index(actual) + 1) % len(ids)] if actual in ids else ids[0]
 
 
-def volver_al_juego():
-    if not ES_WINDOWS:
-        return {"aviso": "No hay ningún juego abierto"}
+def ventanas_abiertas():
+    """[(id, ruta del programa, titulo)], de la mas reciente a la mas antigua."""
     ventanas = []
 
     def mirar(ventana, _):
-        if USER.IsWindowVisible(ventana) and not USER.GetWindow(ventana, 4) \
-                and USER.GetWindowTextLengthW(ventana):
-            ventanas.append((ventana, ruta_de(ventana)))
+        if USER.IsWindowVisible(ventana) and not USER.GetWindow(ventana, 4):
+            largo = USER.GetWindowTextLengthW(ventana)
+            if largo:
+                titulo = ctypes.create_unicode_buffer(largo + 1)
+                USER.GetWindowTextW(ventana, titulo, largo + 1)
+                ventanas.append((ventana, ruta_de(ventana), titulo.value))
         return 1
     USER.EnumWindows(AL_ENUMERAR(mirar), None)
+    return ventanas
+
+
+def volver_al_juego():
+    if not ES_WINDOWS:
+        return {"aviso": "No hay ningún juego abierto"}
+    ventanas = [(ventana, ruta) for ventana, ruta, _ in ventanas_abiertas()]
     elegido = elegir_juego(ventanas, USER.GetForegroundWindow(), carpetas_de_juegos())
     if not elegido:
         return {"aviso": "No hay ningún juego abierto"}
@@ -253,11 +302,35 @@ def volver_al_juego():
 
 
 def traer(ventana):
+    """Pone una ventana delante. Devuelve el numero del metodo que ha servido, o 0."""
     if USER.IsIconic(ventana):
         USER.ShowWindow(ventana, 9)
-    # Windows solo deja cambiar de ventana a quien acaba de pulsar una tecla
-    enviar([evento_tecla(0x12), evento_tecla(0x12, 0, 2)])
-    USER.SetForegroundWindow(ventana)
+
+    def con_tecla(vk):
+        # Windows solo deja cambiar de ventana a quien acaba de pulsar una tecla
+        enviar([evento_tecla(vk), evento_tecla(vk, 0, 2)])
+        time.sleep(0.05)
+        USER.SetForegroundWindow(ventana)
+
+    def unido():
+        otro = USER.GetWindowThreadProcessId(USER.GetForegroundWindow(), None)
+        propio = KERNEL.GetCurrentThreadId()
+        USER.AttachThreadInput(propio, otro, 1)
+        try:
+            USER.BringWindowToTop(ventana)
+            USER.SetForegroundWindow(ventana)
+        finally:
+            USER.AttachThreadInput(propio, otro, 0)
+
+    metodos = (lambda: con_tecla(0xE8),  # una tecla que no hace nada
+               lambda: USER.SwitchToThisWindow(ventana, 1), unido, lambda: con_tecla(0x12))
+    for numero, probar in enumerate(metodos, 1):
+        probar()
+        for _ in range(6):
+            if USER.GetForegroundWindow() == ventana:
+                return numero
+            time.sleep(0.05)
+    return 0
 
 
 # ---------- Volumen ----------
@@ -386,7 +459,7 @@ def ejecutar(orden):
     elif tipo == "juego":
         return volver_al_juego()
     elif tipo == "monitor":
-        cambiar_pantalla()
+        return cambiar_pantalla()
     elif tipo == "volumen":
         nivel, mudo = volumen(int(orden["v"]))
         return {"vol": nivel, "mudo": mudo}
